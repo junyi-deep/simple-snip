@@ -1,10 +1,12 @@
 # 实际测试记录
 
-## v0.0.30 · Issue #7 标注、OCR 与剪贴板贴图
+## v0.0.31 · Issue #7 标注、OCR 与剪贴板贴图
 
 `cargo test --locked pending_ocr_keeps_the_pin_editor_when_focus_changes` 在旧逻辑复现扫描中失焦关闭工具栏，修复后通过。GPUI 事件回归验证 OCR 默认与工具栏等宽，Ctrl+C 或 Command+C 只复制选中的字符，结果面板保持打开；独立拖动结果框仍通过回归。透明 PNG 水印回归覆盖本地文件解码、仅依赖图片的合成、保留 alpha、旋转、重复密度、切换文字水印和撤销。
 
 带 1600×1030 图片的贴图事件通过尺寸回归。macOS Retina 的原生调试窗口用 1440×960 合成图复测，窗口实拍为 1488×1008，扣除四周各 24 个物理像素的阴影留边后，图像区为原始的 1440×960。可用 `target/debug/simple-snip --docs-demo clipboard-pin` 复现。`--docs-demo watermark-image` 原生窗口截图看到了水印控件首帧，锁屏时截图未捕获异步重绘的水印像素，最终图像的水印由合成回归验证。Windows 托盘物理双击和 macOS 文件选择器人工交互未计为已验收。
+
+首次打标签后，Windows 的 GPUI 测试窗口没有通过 Win32 `WM_SIZE` 同步视口，尺寸回归读到了旧值，流水线停在测试阶段。无原生句柄时现在显式同步尺寸并激活窗口。失败标签 `v0.0.30` 没有发布，修正使用 `v0.0.31`。 [首次构建日志](https://github.com/junyi-deep/simple-snip/actions/runs/46605560690)
 
 ## v0.0.29 · 输入法状态、光标定位与设置样式
 

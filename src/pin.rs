@@ -336,6 +336,8 @@ impl PinView {
                         });
                     } else {
                         w.resize(dimensions);
+                        w.bounds_changed(cx);
+                        w.activate_window();
                     }
                     #[cfg(target_os = "macos")]
                     {
