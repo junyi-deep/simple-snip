@@ -6,9 +6,13 @@
 
 macOS 原生窗口实拍复查了最小尺寸深色设置的 12 个页面，以及常规尺寸的浅色「通用」和「输入法指示器」。确认侧栏的最后一项、各页图标、六个色板和辅助功能提示可见。复现命令为 `target/debug/simple-snip --docs-demo settings-light 11` 或 `target/debug/simple-snip --docs-demo settings-dark 11`。查看 [浅色实拍](ui-screenshots/v0.0.29-ime-light.png) 和 [最小尺寸深色实拍](ui-screenshots/v0.0.29-ime-dark.png)。
 
-用 `target/debug/simple-snip --docs-demo ime` 复现浮窗首次呈现时的全透明画面。窗口初始化时直接载入当前指示样式后，同一环境的原生窗口截图显示蓝色 EN 指示点和透明背景，原生窗口属性确认置顶、鼠标穿透。查看 [指示器实拍](ui-screenshots/v0.0.29-ime-badge.png)。
+用 `target/debug/simple-snip --docs-demo ime` 复现浮窗首次呈现时的全透明画面。窗口初始化时直接载入当前指示样式后，同一环境的原生窗口截图显示蓝色 EN 指示点和透明背景，原生窗口属性确认置顶、鼠标穿透，窗口原点相对当前鼠标坐标的偏移符合预期。查看 [指示器实拍](ui-screenshots/v0.0.29-ime-badge.png)。
 
 修复后尝试前台应用实测时，本机处于锁屏状态。鼠须管物理切换及 ChatGPT 输入框文本光标跟随仍需解锁后，在当前签名具有辅助功能授权的情况下复测。先开启偏好设置中的「显示输入法指示器」，然后用「仅文本光标」在普通文本框排除鼠标回退，再切换鼠须管中英文，观察光标下方指示点。
+
+[标签流水线](https://github.com/junyi-deep/simple-snip/actions/runs/46563472308) 在 Windows AMD64 和 macOS ARM64 原生运行器均通过格式化、编译检查、Clippy、测试、发布构建和打包。两边各有 150 项 Rust 自动测试通过，Windows 有 3 项、macOS 有 4 项需真实桌面的测试默认跳过。macOS 的 6 项分发流程测试通过。构建标签指向 `9475670e166b8b22db06842618eb7167deee0995`。
+
+[公开发行版](https://github.com/junyi-deep/simple-snip/releases/tag/v0.0.29) 的三个安装包均已下载，SHA-256 同时匹配 GitHub 资产摘要和发布校验清单。两个 ZIP 的完整性、Windows AMD64 GUI、macOS ARM64 架构与版本、DMG 校验和 macOS 临时签名完整性均通过。只读挂载 DMG 后确认其二进制和 Info.plist 与 ZIP 中的文件逐字节一致。macOS 安装包未经 Apple 公证。
 
 ## 2026-11-30 · 开机自启动与输入法指示器
 
