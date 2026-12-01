@@ -8,6 +8,10 @@
 
 首次打标签后，Windows 的 GPUI 测试窗口没有通过 Win32 `WM_SIZE` 同步视口，尺寸回归读到了旧值，流水线停在测试阶段。无原生句柄时现在显式同步尺寸并激活窗口。失败标签 `v0.0.30` 没有发布，修正使用 `v0.0.31`。 [首次构建日志](https://github.com/junyi-deep/simple-snip/actions/runs/46605560690)
 
+Windows AMD64 和 macOS ARM64 原生 CI 各通过 154 项 Rust 测试，分别有 3 项和 4 项需要桌面的用例默认跳过。两边均通过格式、编译、Clippy、Release 构建及打包。macOS 的 6 项分发流程测试通过。 [构建日志](https://github.com/junyi-deep/simple-snip/actions/runs/46607255174)
+
+已下载三个公开安装包并核对 SHA-256，与发布校验文件和 GitHub 资产摘要一致。Windows AMD64 GUI、macOS ARM64 与版本号、两个 ZIP 的完整性、DMG 校验和 macOS 临时签名均通过。 [公开发行版](https://github.com/junyi-deep/simple-snip/releases/tag/v0.0.31)
+
 ## v0.0.29 · 输入法状态、光标定位与设置样式
 
 在系统仍报告简体鼠须管输入源时，实际运行鼠须管 1.1.2 的 `--getascii`，确认其内部状态为 ASCII。旧版浮窗仍是中文配色。前台 Chrome 中的旧版浮窗还回退到了鼠标位置。回归覆盖鼠须管的状态优先级、普通输入源回退、零宽光标矩形、浏览器文本标记、相邻字形及负坐标显示器上的位置。
