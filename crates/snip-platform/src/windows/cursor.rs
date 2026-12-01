@@ -146,18 +146,23 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::UI::WindowsAndMessaging::{IDC_ARROW, LoadCursorW};
+    use windows::Win32::UI::WindowsAndMessaging::CreateIcon;
 
     #[test]
     fn native_cursor_draw_clips_to_capture_edges() {
         let mut frame = RgbaImage::from_pixel(64, 40, image::Rgba([70, 80, 90, 255]));
         let before = frame.clone();
-        // SAFETY: IDC_ARROW identifies a shared system cursor and does not transfer ownership.
-        let cursor = unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap();
-        let icon = HICON(cursor.0);
-        draw(&mut frame, icon, -40, 2, 32, 32).unwrap();
+        let and_mask = [0; 128];
+        let xor_mask = [255; 128];
+        // SAFETY: Each mask holds 32 rows of 32 bits. The returned icon is owned.
+        let icon = unsafe {
+            Owned::new(
+                CreateIcon(None, 32, 32, 1, 1, and_mask.as_ptr(), xor_mask.as_ptr()).unwrap(),
+            )
+        };
+        draw(&mut frame, *icon, -40, 2, 32, 32).unwrap();
         assert_eq!(frame, before);
-        draw(&mut frame, icon, -2, 3, 32, 32).unwrap();
+        draw(&mut frame, *icon, -2, 3, 32, 32).unwrap();
         assert_ne!(frame, before);
         assert_eq!(*frame.get_pixel(40, 30), *before.get_pixel(40, 30));
         assert!(frame.pixels().all(|pixel| pixel[3] == 255));

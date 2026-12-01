@@ -2,13 +2,167 @@ use crate::app::{self, Runtime};
 use gpui_kit::{prelude::*, *};
 use snip_core::{
     geometry::{Point as DesktopPoint, Rect},
-    ime::{IndicatorConfig, IndicatorPosition, caret_indicator_origin, indicator_origin},
+    ime::{IndicatorConfig, IndicatorPosition},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const WIDTH: f32 = 58.;
 const HEIGHT: f32 = 32.;
-const SAMPLE_INTERVAL: Duration = Duration::from_millis(50);
+const MODE_INTERVAL: Duration = Duration::from_millis(32);
+const ACCESSIBILITY_INTERVAL: Duration = Duration::from_millis(16);
+const MAX_SAMPLE_AGE: Duration = Duration::from_millis(180);
+const IDLE_PROBE_INTERVAL: Duration = Duration::from_millis(48);
+
+// Foreign applications can block native accessibility or IME queries. Keep a
+// single request in flight and let the desktop frame loop continue independently.
+struct Probe<K, V> {
+    request: async_channel::Sender<K>,
+    response: async_channel::Receiver<(K, Instant, Option<V>)>,
+    pending: bool,
+    requested: Option<(K, Instant)>,
+    latest: Option<(K, Instant, Option<V>)>,
+}
+
+impl<K: Copy + Eq + Send + 'static, V: Send + 'static> Probe<K, V> {
+    fn start<F>(name: &str, init: impl FnOnce() -> F + Send + 'static) -> Self
+    where
+        F: FnMut(K) -> Option<V>,
+    {
+        let (request, requests) = async_channel::bounded(1);
+        let (responses, response) = async_channel::bounded(1);
+        if let Err(error) = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                let mut query = init();
+                while let Ok(key) = requests.recv_blocking() {
+                    let started = Instant::now();
+                    if responses.try_send((key, started, query(key))).is_err() {
+                        break;
+                    }
+                }
+            })
+        {
+            tracing::warn!(name, %error, "Could not start input indicator worker");
+        }
+        Self {
+            request,
+            response,
+            pending: false,
+            requested: None,
+            latest: None,
+        }
+    }
+
+    fn sample(&mut self, key: K, interval: Duration) -> Option<&V> {
+        if let Ok(result) = self.response.try_recv() {
+            self.pending = false;
+            self.latest = Some(result);
+        }
+        let interval = if matches!(&self.latest, Some((target, _, None)) if *target == key) {
+            interval.max(IDLE_PROBE_INTERVAL)
+        } else {
+            interval
+        };
+        if !self.pending
+            && self
+                .requested
+                .is_none_or(|(target, time)| target != key || time.elapsed() >= interval)
+            && self.request.try_send(key).is_ok()
+        {
+            self.pending = true;
+            self.requested = Some((key, Instant::now()));
+        }
+        self.latest.as_ref().and_then(|(target, time, sample)| {
+            (*target == key && time.elapsed() < MAX_SAMPLE_AGE)
+                .then_some(sample.as_ref())
+                .flatten()
+        })
+    }
+}
+
+struct Reader {
+    #[cfg(target_os = "windows")]
+    caret: Option<Probe<snip_platform::IndicatorFocus, DesktopPoint>>,
+    #[cfg(target_os = "windows")]
+    mode: Probe<snip_platform::IndicatorFocus, snip_platform::InputMode>,
+    #[cfg(target_os = "macos")]
+    caret: Option<Probe<i32, DesktopPoint>>,
+    #[cfg(target_os = "macos")]
+    mode: snip_platform::InputModeReader,
+    #[cfg(target_os = "macos")]
+    last_mode: Option<(Option<i32>, Instant, Option<snip_platform::InputMode>)>,
+}
+
+impl Reader {
+    fn new() -> Self {
+        Self {
+            caret: None,
+            #[cfg(target_os = "windows")]
+            mode: Probe::start("ime-mode", || |_| snip_platform::input_mode()),
+            #[cfg(target_os = "macos")]
+            mode: snip_platform::InputModeReader::default(),
+            #[cfg(target_os = "macos")]
+            last_mode: None,
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn sample(
+        &mut self,
+        read_caret: bool,
+        interval: Duration,
+    ) -> Option<(&snip_platform::InputMode, Option<DesktopPoint>)> {
+        let (focus, native) = snip_platform::indicator_focus(read_caret)?;
+        let mode = self.mode.sample(focus.window_only(), MODE_INTERVAL)?;
+        let caret = if read_caret {
+            native.or_else(|| {
+                self.caret
+                    .get_or_insert_with(|| {
+                        Probe::start("ime-uia", || {
+                            let reader = snip_platform::WindowsCaretReader::new();
+                            move |focus| reader.as_ref()?.position(focus)
+                        })
+                    })
+                    .sample(focus, interval.max(ACCESSIBILITY_INTERVAL))
+                    .copied()
+            })
+        } else {
+            self.caret = None;
+            None
+        };
+        Some((mode, caret))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn sample(
+        &mut self,
+        read_caret: bool,
+        interval: Duration,
+    ) -> Option<(&snip_platform::InputMode, Option<DesktopPoint>)> {
+        let pid = snip_platform::foreground_application_pid();
+        if self
+            .last_mode
+            .as_ref()
+            .is_none_or(|(last, time, _)| *last != pid || time.elapsed() >= MODE_INTERVAL)
+        {
+            self.last_mode = Some((pid, Instant::now(), self.mode.sample(pid)));
+        }
+        let caret = if read_caret {
+            pid.and_then(|pid| {
+                self.caret
+                    .get_or_insert_with(|| {
+                        Probe::start("ime-ax", || |pid| snip_platform::caret_position(Some(pid)))
+                    })
+                    .sample(pid, interval.max(ACCESSIBILITY_INTERVAL))
+                    .copied()
+            })
+        } else {
+            self.caret = None;
+            None
+        };
+        Some((self.last_mode.as_ref()?.2.as_ref()?, caret))
+    }
+}
 
 #[derive(Default)]
 struct Indicator {
@@ -28,6 +182,12 @@ struct Badge {
     appearance: Appearance,
     origin: Option<DesktopPoint>,
     visible: bool,
+    #[cfg(target_os = "windows")]
+    move_pending: bool,
+}
+
+pub fn display_interval(cx: &App) -> Option<Duration> {
+    cx.primary_display()?.refresh_interval()
 }
 
 pub fn sync(cx: &mut App) {
@@ -42,75 +202,46 @@ pub fn sync(cx: &mut App) {
     if cx.global::<Indicator>().task.is_some() {
         return;
     }
+    let display = display_interval(cx);
     let task = cx.spawn(async move |cx| {
-        #[cfg(target_os = "macos")]
-        let mut input_reader = snip_platform::InputModeReader::default();
-        #[cfg(target_os = "macos")]
-        let (caret_tx, caret_rx) = async_channel::bounded(1);
-        #[cfg(target_os = "macos")]
-        let mut caret_pending = false;
-        #[cfg(target_os = "macos")]
-        let mut last_caret = None;
+        let mut reader = Reader::new();
+        let mut config = IndicatorConfig::default();
+        let mut last_sample = None;
         loop {
-            smol::Timer::after(SAMPLE_INTERVAL).await;
-            let config = cx.update(|cx| {
+            let frame_start = Instant::now();
+            let interval = cx.update(|cx| {
                 let runtime = cx.global::<Runtime>();
-                (!capture_active(runtime)).then(|| runtime.config.ime.clone())
-            });
-            let Some(config) = config else {
-                cx.update(hide);
-                continue;
-            };
-            let read_caret = config.position != IndicatorPosition::Pointer;
-            #[cfg(target_os = "macos")]
-            let (mode, caret) = {
-                let (mode, foreground_pid) = cx.update(|_| {
-                    let pid = snip_platform::foreground_application_pid();
-                    (input_reader.sample(pid), pid)
-                });
-                if let Ok(sample) = caret_rx.try_recv() {
-                    caret_pending = false;
-                    last_caret = Some(sample);
-                }
-                if read_caret && !caret_pending {
-                    caret_pending = true;
-                    let tx = caret_tx.clone();
-                    cx.spawn(async move |_| {
-                        let position =
-                            smol::unblock(move || snip_platform::caret_position(foreground_pid))
-                                .await;
-                        let _ = tx.try_send((foreground_pid, position));
-                    })
-                    .detach();
-                }
-                // Slow accessibility calls must not delay reading the IME state.
-                let caret = last_caret
-                    .filter(|(pid, _)| read_caret && *pid == foreground_pid)
-                    .and_then(|(_, position)| position);
-                (mode, caret)
-            };
-            #[cfg(target_os = "windows")]
-            let (mode, caret) = smol::unblock(move || {
-                (
-                    snip_platform::input_mode(),
-                    read_caret.then(snip_platform::caret_position).flatten(),
-                )
-            })
-            .await;
-            cx.update(move |cx| {
-                let runtime = cx.global::<Runtime>();
-                if capture_active(runtime)
-                    || !runtime.config.ime.enabled
-                    || runtime.config.ime != config
-                {
-                    return;
-                }
-                if let Some(mode) = mode {
-                    present(&config, mode, caret, cx);
-                } else {
+                if capture_active(runtime) {
+                    last_sample = None;
                     hide(cx);
+                    return Duration::from_millis(32);
                 }
+                if config != runtime.config.ime {
+                    last_sample = None;
+                    config = runtime.config.ime.clone();
+                }
+                let interval = config.refresh_interval(display);
+                if let Some((mode, caret)) =
+                    reader.sample(config.position != IndicatorPosition::Pointer, interval)
+                {
+                    let pointer = (config.position != IndicatorPosition::CaretOnly)
+                        .then(|| snip_platform::cursor_position().ok())
+                        .flatten();
+                    let sample = (*mode, caret, pointer);
+                    if last_sample == Some(sample) && visible(cx) {
+                        return interval.max(Duration::from_millis(16));
+                    }
+                    last_sample = Some(sample);
+                    present(&config, mode, caret, pointer, cx);
+                } else {
+                    last_sample = None;
+                    hide(cx);
+                    return interval.max(Duration::from_millis(16));
+                }
+                interval
             });
+            let remaining = interval.saturating_sub(frame_start.elapsed());
+            smol::Timer::after(remaining.max(Duration::from_millis(1))).await;
         }
     });
     cx.global_mut::<Indicator>().task = Some(task);
@@ -181,6 +312,8 @@ fn open(appearance: Appearance, cx: &mut App) -> anyhow::Result<(AnyWindowHandle
                 appearance,
                 origin: None,
                 visible: false,
+                #[cfg(target_os = "windows")]
+                move_pending: false,
             })
         },
     )
@@ -210,28 +343,33 @@ fn display_at(point: DesktopPoint, _cx: &App) -> Option<Rect> {
 
 fn present(
     config: &IndicatorConfig,
-    mode: snip_platform::InputMode,
+    mode: &snip_platform::InputMode,
     caret: Option<DesktopPoint>,
+    pointer: Option<DesktopPoint>,
     cx: &mut App,
 ) {
-    let caret = caret.filter(|p| display_at(*p, cx).is_some());
-    let follows_caret = caret.is_some() && config.position != IndicatorPosition::Pointer;
-    let pointer = (config.position == IndicatorPosition::Pointer
-        || (config.position == IndicatorPosition::CaretOrPointer && caret.is_none()))
-    .then(|| snip_platform::cursor_position().ok())
-    .flatten();
-    let Some(anchor) = config.anchor(caret, pointer) else {
+    let caret_display = caret.and_then(|point| display_at(point, cx));
+    let caret = caret.filter(|_| caret_display.is_some());
+    let Some((anchor, follows_caret)) = config.anchor(caret, pointer) else {
         hide(cx);
         return;
     };
-    let Some(screen) = display_at(anchor, cx) else {
+    let screen = if follows_caret {
+        caret_display
+    } else {
+        display_at(anchor, cx)
+    };
+    let Some(screen) = screen else {
         hide(cx);
         return;
     };
-    let (color, label) = config.appearance(&mode.language, mode.caps_lock);
+    let Some((color, label)) = config.appearance(mode.language) else {
+        hide(cx);
+        return;
+    };
     let appearance = Appearance {
         color,
-        label: config.show_label.then_some(label),
+        label: config.show_label.then(|| label.to_owned()),
         diameter: config.diameter,
     };
     let Some((handle, view)) = cx.global::<Indicator>().popup.clone() else {
@@ -253,23 +391,20 @@ fn present(
         } else {
             1.
         };
-        let origin = if follows_caret {
-            caret_indicator_origin(
-                anchor,
-                screen,
-                WIDTH * units,
-                HEIGHT * units,
-                4. * units,
-                (4. + f32::from(config.diameter) / 2.) * units,
-            )
-        } else {
-            indicator_origin(anchor, screen, WIDTH * units, HEIGHT * units, 9. * units)
-        };
+        let origin = config.origin(anchor, screen, units, follows_caret);
         let (show, move_window) = view.update(cx, |v, cx| {
             let show = !v.visible;
             let move_window = v.origin != Some(origin);
             v.visible = true;
             v.origin = Some(origin);
+            if move_window {
+                tracing::trace!(
+                    x = origin.x,
+                    y = origin.y,
+                    follows_caret,
+                    "Input indicator moved"
+                );
+            }
             if v.appearance != appearance {
                 v.appearance = appearance;
                 cx.notify();
@@ -286,15 +421,18 @@ fn present(
             }
         }
         #[cfg(target_os = "windows")]
-        if move_window || show {
+        if (move_window || show) && !view.read(cx).move_pending {
             let _ = raw;
+            view.update(cx, |v, _| v.move_pending = true);
             cx.spawn(async move |cx| {
                 let native = handle.update(cx, |_, w, cx| {
-                    (view.read(cx).visible && view.read(cx).origin == Some(origin))
-                        .then(|| app::raw(w).ok())
-                        .flatten()
+                    let origin = view.update(cx, |v, _| {
+                        v.move_pending = false;
+                        v.origin.filter(|_| v.visible)
+                    })?;
+                    Some((app::raw(w).ok()?, origin))
                 });
-                if let Ok(Some(raw)) = native {
+                if let Ok(Some((raw, origin))) = native {
                     let _ = snip_platform::move_window(raw, origin.x, origin.y, 1.);
                     if !snip_platform::window_visible(raw).unwrap_or(false) {
                         let _ = snip_platform::show_window(raw, true);

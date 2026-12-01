@@ -6,14 +6,12 @@ use windows::{
     Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, POINT, WPARAM},
         Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME},
-        Graphics::Gdi::{
-            ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromPoint,
-        },
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromPoint},
         System::Registry::*,
         UI::{
             Input::{
                 Ime::{IME_CMODE_NATIVE, ImmGetDefaultIMEWnd, ImmIsIME},
-                KeyboardAndMouse::{GetKeyState, GetKeyboardLayout, VK_CAPITAL},
+                KeyboardAndMouse::GetKeyboardLayout,
             },
             WindowsAndMessaging::*,
         },
@@ -102,7 +100,7 @@ pub fn input_mode() -> Option<InputMode> {
             return None;
         }
         let mut language = String::from_utf16_lossy(&language[..len as usize - 1]);
-        if matches!(language.as_str(), "zh" | "ja" | "ko") && ImmIsIME(layout).as_bool() {
+        if language == "zh" && ImmIsIME(layout).as_bool() {
             let ime = ImmGetDefaultIMEWnd(foreground);
             if !ime.is_invalid() {
                 const GET_CONVERSION_MODE: usize = 1;
@@ -128,30 +126,7 @@ pub fn input_mode() -> Option<InputMode> {
                 }
             }
         }
-        Some(InputMode {
-            language,
-            caps_lock: GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0,
-        })
-    }
-}
-
-pub fn caret_position() -> Option<Point> {
-    let mut info = GUITHREADINFO {
-        cbSize: size_of::<GUITHREADINFO>() as u32,
-        ..Default::default()
-    };
-    // Only use coordinates returned by the foreground thread for a real caret.
-    unsafe {
-        GetGUIThreadInfo(0, &mut info).ok()?;
-        if info.hwndCaret.is_invalid() || info.rcCaret.bottom <= info.rcCaret.top {
-            return None;
-        }
-        let mut point = POINT {
-            x: info.rcCaret.left,
-            y: info.rcCaret.bottom,
-        };
-        ClientToScreen(info.hwndCaret, &mut point).ok().ok()?;
-        Some(Point::new(point.x as f32, point.y as f32))
+        InputMode::from_language(&language)
     }
 }
 

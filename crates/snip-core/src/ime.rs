@@ -1,6 +1,12 @@
 use crate::geometry::{Point, Rect};
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::time::Duration;
+
+pub const MIN_REFRESH_HZ: u16 = 30;
+pub const MAX_REFRESH_HZ: u16 = 240;
+pub const MAX_OFFSET: i16 = 48;
+const DEFAULT_COLORS: [&str; 2] = ["#36A9EF", "#FFC83D"];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -17,9 +23,12 @@ pub struct IndicatorConfig {
     pub enabled: bool,
     pub position: IndicatorPosition,
     pub diameter: u8,
+    pub offset_x: i16,
+    pub offset_y: i16,
+    pub refresh_hz: Option<u16>,
     pub show_label: bool,
-    pub show_caps_lock: bool,
-    pub colors: [String; 6],
+    #[serde(deserialize_with = "read_colors")]
+    pub colors: [String; 2],
 }
 
 impl Default for IndicatorConfig {
@@ -27,15 +36,26 @@ impl Default for IndicatorConfig {
         Self {
             enabled: false,
             position: IndicatorPosition::default(),
-            diameter: 9,
+            diameter: 5,
+            offset_x: 0,
+            offset_y: 0,
+            refresh_hz: None,
             show_label: false,
-            show_caps_lock: true,
-            colors: [
-                "#36A9EF", "#34BD84", "#D286ED", "#FFA04F", "#9BA8BE", "#F05263",
-            ]
-            .map(str::to_owned),
+            colors: DEFAULT_COLORS.map(str::to_owned),
         }
     }
+}
+
+fn read_colors<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[String; 2], D::Error> {
+    let saved = Vec::<String>::deserialize(deserializer)?;
+    let mut colors = DEFAULT_COLORS.map(str::to_owned);
+    for (index, color) in saved.iter().take(2).enumerate() {
+        // Older releases serialized their default green even when it was never edited.
+        if index != 1 || saved.len() <= 2 || parse_color(color).ok() != Some(0x34bd84ff) {
+            colors[index].clone_from(color);
+        }
+    }
+    Ok(colors)
 }
 
 impl IndicatorConfig {
@@ -44,36 +64,78 @@ impl IndicatorConfig {
             (5..=16).contains(&self.diameter),
             "输入法指示点直径须为 5–16"
         );
+        ensure!(
+            (-MAX_OFFSET..=MAX_OFFSET).contains(&self.offset_x)
+                && (-MAX_OFFSET..=MAX_OFFSET).contains(&self.offset_y),
+            "输入法指示点偏移超出范围"
+        );
+        ensure!(
+            self.refresh_hz
+                .is_none_or(|hz| (MIN_REFRESH_HZ..=MAX_REFRESH_HZ).contains(&hz)),
+            "输入法指示器刷新率须为 30–240 Hz"
+        );
         for color in &self.colors {
             parse_color(color)?;
         }
         Ok(())
     }
 
-    pub fn appearance(&self, language: &str, caps_lock: bool) -> (u32, String) {
-        let (index, label) = if caps_lock && self.show_caps_lock {
-            (5, "⇪".to_owned())
-        } else {
-            match language {
-                "en" => (0, "EN".to_owned()),
-                "zh" => (1, "中".to_owned()),
-                "ja" => (2, "日".to_owned()),
-                "ko" => (3, "한".to_owned()),
-                _ => (4, language.to_uppercase()),
-            }
+    pub fn appearance(&self, language: &str) -> Option<(u32, &'static str)> {
+        let (index, label) = match language {
+            "en" => (0, "EN"),
+            "zh" => (1, "中"),
+            _ => return None,
         };
-        (
-            parse_color(&self.colors[index]).unwrap_or(0x9ba8beff),
-            label,
-        )
+        Some((parse_color(&self.colors[index]).ok()?, label))
     }
 
-    pub fn anchor(&self, caret: Option<Point>, pointer: Option<Point>) -> Option<Point> {
+    pub fn anchor(&self, caret: Option<Point>, pointer: Option<Point>) -> Option<(Point, bool)> {
+        let caret = caret.map(|point| (point, true));
+        let pointer = pointer.map(|point| (point, false));
         match self.position {
             IndicatorPosition::CaretOrPointer => caret.or(pointer),
             IndicatorPosition::CaretOnly => caret,
             IndicatorPosition::Pointer => pointer,
         }
+    }
+
+    pub fn refresh_interval(&self, display: Option<Duration>) -> Duration {
+        self.refresh_hz.map_or_else(
+            || {
+                display
+                    .filter(|duration| !duration.is_zero())
+                    .unwrap_or(Duration::from_nanos(16_666_667))
+            },
+            |hz| Duration::from_secs_f64(1. / f64::from(hz.clamp(MIN_REFRESH_HZ, MAX_REFRESH_HZ))),
+        )
+    }
+
+    /// The origin is for the visible badge inside a larger transparent host.
+    pub fn origin(&self, anchor: Point, screen: Rect, units: f32, caret: bool) -> Point {
+        let diameter = f32::from(self.diameter);
+        let width = if self.show_label { 58. } else { diameter + 8. } * units;
+        let height = if self.show_label { 32. } else { diameter + 8. } * units;
+        let dx = f32::from(self.offset_x) * units;
+        let dy = f32::from(self.offset_y) * units;
+        let place = |anchor: f32, gap: f32, offset: f32, start: f32, end: f32, extent: f32| {
+            let origin = if anchor + gap + extent > end {
+                anchor - extent - gap
+            } else {
+                anchor + gap
+            };
+            (origin + offset).clamp(start, (end - extent).max(start))
+        };
+        let x = if caret {
+            (anchor.x + dx - (4. + diameter / 2.) * units)
+                .clamp(screen.x, (screen.right() - width).max(screen.x))
+        } else {
+            place(anchor.x, 9. * units, dx, screen.x, screen.right(), width)
+        };
+        let gap = if caret { 0. } else { 9. } * units;
+        Point::new(
+            x,
+            place(anchor.y, gap, dy, screen.y, screen.bottom(), height),
+        )
     }
 }
 
@@ -93,54 +155,20 @@ pub fn parse_color(value: &str) -> Result<u32> {
     })
 }
 
-/// Use one stable corner of the host when possible and keep it on the same display.
-pub fn indicator_origin(
-    anchor: Point,
-    screen: Rect,
-    width: f32,
-    height: f32,
-    offset: f32,
-) -> Point {
-    let place = |point: f32, start: f32, end: f32, extent: f32| {
-        let forward = point + offset;
-        let origin = if forward + extent > end {
-            point - extent - offset
-        } else {
-            forward
-        };
-        origin.clamp(start, (end - extent).max(start))
-    };
-    Point::new(
-        place(anchor.x, screen.x, screen.right(), width),
-        place(anchor.y, screen.y, screen.bottom(), height),
-    )
-}
-
-pub fn caret_indicator_origin(
-    anchor: Point,
-    screen: Rect,
-    width: f32,
-    height: f32,
-    gap: f32,
-    dot_center: f32,
-) -> Point {
-    let mut origin = indicator_origin(anchor, screen, width, height, gap);
-    origin.x = (anchor.x - dot_center).clamp(screen.x, (screen.right() - width).max(screen.x));
-    origin
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn indicator_uses_caps_priority_and_pointer_fallback() {
+    fn indicator_uses_bilingual_colors_and_pointer_fallback() {
         let mut cfg = IndicatorConfig::default();
-        assert_eq!(cfg.appearance("zh", true).1, "⇪");
-        cfg.show_caps_lock = false;
-        assert_eq!(cfg.appearance("zh", true).1, "中");
+        assert_eq!(cfg.appearance("zh"), Some((0xffc83dff, "中")));
+        assert_eq!(cfg.appearance("en"), Some((0x36a9efff, "EN")));
+        assert_eq!(cfg.appearance("ja"), None);
         let cursor = Point::new(8., 33.);
-        assert_eq!(cfg.anchor(None, Some(cursor)), Some(cursor));
+        assert_eq!(cfg.anchor(None, Some(cursor)), Some((cursor, false)));
+        let caret = Point::new(48., 80.);
+        assert_eq!(cfg.anchor(Some(caret), Some(cursor)), Some((caret, true)));
         cfg.position = IndicatorPosition::CaretOnly;
         assert_eq!(cfg.anchor(None, Some(cursor)), None);
     }
@@ -148,26 +176,76 @@ mod tests {
     #[test]
     fn popup_stays_on_display_with_negative_origin() {
         let screen = Rect::new(-1000., -500., 1000., 700.);
+        let cfg = IndicatorConfig::default();
         assert_eq!(
-            indicator_origin(Point::new(-5., 195.), screen, 52., 34., 10.),
-            Point::new(-67., 151.)
+            cfg.origin(Point::new(-5., 195.), screen, 1., false),
+            Point::new(-27., 173.)
         );
         assert_eq!(
-            indicator_origin(Point::new(-999., -499.), screen, 52., 34., 10.),
-            Point::new(-989., -489.)
+            cfg.origin(Point::new(-999., -499.), screen, 1., false),
+            Point::new(-990., -490.)
         );
     }
 
     #[test]
     fn caret_indicator_centers_the_dot_and_keeps_the_badge_on_screen() {
         let screen = Rect::new(-1000., 0., 1000., 500.);
+        let cfg = IndicatorConfig {
+            offset_x: -4,
+            offset_y: 12,
+            ..Default::default()
+        };
         assert_eq!(
-            caret_indicator_origin(Point::new(-400., 120.), screen, 58., 32., 4., 8.5),
-            Point::new(-408.5, 124.),
+            cfg.origin(Point::new(-400., 120.), screen, 2., true),
+            Point::new(-421., 144.)
         );
         assert_eq!(
-            caret_indicator_origin(Point::new(-2., 499.), screen, 58., 32., 4., 8.5),
-            Point::new(-58., 463.),
+            cfg.origin(Point::new(-2., 499.), screen, 1., true),
+            Point::new(-13., 487.),
         );
+    }
+
+    #[test]
+    fn existing_config_keeps_size_and_defaults_new_settings() {
+        let saved: IndicatorConfig = toml::from_str("diameter = 9").unwrap();
+        assert_eq!(
+            (
+                saved.diameter,
+                saved.offset_x,
+                saved.offset_y,
+                saved.refresh_hz
+            ),
+            (9, 0, 0, None)
+        );
+        let fresh = IndicatorConfig::default();
+        assert_eq!(fresh.diameter, 5);
+        let display = Duration::from_nanos(6_944_444);
+        assert_eq!(fresh.refresh_interval(Some(display)), display);
+        assert_eq!(
+            fresh.refresh_interval(None),
+            Duration::from_nanos(16_666_667)
+        );
+        let changed = IndicatorConfig {
+            offset_x: 24,
+            offset_y: -8,
+            refresh_hz: Some(240),
+            ..fresh
+        };
+        changed.validate().unwrap();
+        let restored: IndicatorConfig =
+            toml::from_str(&toml::to_string(&changed).unwrap()).unwrap();
+        assert_eq!(restored, changed);
+    }
+
+    #[test]
+    fn previous_palette_migrates_the_old_default_green_and_keeps_custom_colors() {
+        let legacy = |chinese: &str| {
+            toml::from_str::<IndicatorConfig>(&format!(
+                r##"colors = ["#003399", "{chinese}", "#222222", "#444444", "#555555", "#666666"]"##
+            ))
+            .unwrap()
+        };
+        assert_eq!(legacy("#34BD84FF").colors, ["#003399", "#FFC83D"]);
+        assert_eq!(legacy("#008800").colors, ["#003399", "#008800"]);
     }
 }

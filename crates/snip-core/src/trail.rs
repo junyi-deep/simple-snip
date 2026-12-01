@@ -1,5 +1,6 @@
 use crate::geometry::Point;
 use std::collections::VecDeque;
+const MAX_RIBBON_POINTS: usize = 384;
 #[derive(Clone, Copy)]
 pub struct TrailPoint {
     pub point: Point,
@@ -18,7 +19,7 @@ impl Trail {
             last_position: None,
         }
     }
-    pub fn update(&mut self, p: Point, time: f64) {
+    pub fn expire(&mut self, time: f64) {
         while self
             .points
             .front()
@@ -26,6 +27,15 @@ impl Trail {
         {
             self.points.pop_front();
         }
+    }
+
+    pub fn clear(&mut self) {
+        self.points.clear();
+        self.last_position = None;
+    }
+
+    pub fn update(&mut self, p: Point, time: f64) {
+        self.expire(time);
         if self
             .last_position
             .is_none_or(|last| (last.x - p.x).abs() + (last.y - p.y).abs() > 0.5)
@@ -57,7 +67,9 @@ impl Trail {
     /// A bounded, shared-edge ribbon. Every join reuses one position, tangent,
     /// timestamp and width, instead of separately colored constant-width strokes.
     pub fn ribbon(&self) -> Vec<RibbonPoint> {
-        let mut out = Vec::with_capacity(self.points.len() * 8);
+        let budget =
+            ((MAX_RIBBON_POINTS - 1) / self.points.len().saturating_sub(1).max(1)).clamp(1, 64);
+        let mut out = Vec::with_capacity(self.points.len() * budget);
         for curve in self.curves() {
             let length = [
                 (curve.start, curve.control_a),
@@ -67,7 +79,6 @@ impl Trail {
             .iter()
             .map(|(a, b)| (b.x - a.x).hypot(b.y - a.y))
             .sum::<f32>();
-            let budget = (2047 / self.points.len().saturating_sub(1).max(1)).clamp(1, 64);
             let steps = ((length / 6.).ceil().clamp(1., 64.) as usize).min(budget);
             for i in 0..=steps {
                 if i == 0 && !out.is_empty() {
@@ -174,7 +185,7 @@ mod tests {
             );
         }
         let ribbon = trail.ribbon();
-        assert!(ribbon.len() <= 2048);
+        assert!(ribbon.len() <= MAX_RIBBON_POINTS);
         assert!(ribbon.iter().all(|p| p.point.x.is_finite()
             && p.point.y.is_finite()
             && p.normal.x.is_finite()

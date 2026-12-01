@@ -17,7 +17,9 @@ use gpui_kit::{
 use snip_core::config::{
     Config, ProxyMode, TrailAnimation, TrailColorMode, TrailConfig, UpdateConfig,
 };
-use snip_core::ime::{IndicatorConfig, IndicatorPosition, parse_color};
+use snip_core::ime::{
+    IndicatorConfig, IndicatorPosition, MAX_OFFSET, MAX_REFRESH_HZ, MIN_REFRESH_HZ, parse_color,
+};
 
 const SECTION_ICONS: [&str; 12] = [
     "settings-2",
@@ -33,6 +35,19 @@ const SECTION_ICONS: [&str; 12] = [
     "download",
     "case-sensitive",
 ];
+
+fn tracking_slider(slider: &Entity<SliderState>, label: &str, value: String) -> impl IntoElement {
+    div()
+        .h_flex()
+        .items_center()
+        .gap_2()
+        .child(
+            Slider::new(slider)
+                .w(px(104.))
+                .accessibility_label(label.to_owned()),
+        )
+        .child(div().w(px(56.)).text_right().child(value))
+}
 
 fn picker_hex(picker: &Entity<ColorPickerState>, cx: &App) -> String {
     let color = picker
@@ -113,7 +128,9 @@ pub struct Settings {
     show_on_start: bool,
     ime: IndicatorConfig,
     ime_diameter: Entity<SliderState>,
-    ime_colors: [Entity<ColorPickerState>; 6],
+    ime_tracking: [Entity<SliderState>; 3],
+    ime_colors: [Entity<ColorPickerState>; 2],
+    system_ime_hz: f32,
     gif_fps: u32,
     gif_show_cursor: bool,
     theme: String,
@@ -147,7 +164,6 @@ pub struct Settings {
     update_progress: Option<f32>,
     auto_check: bool,
     last_update_notice: Option<String>,
-    page_transition: usize,
     optional: Vec<(String, Entity<InputState>)>,
     ocr_edit: usize,
     ocr_fields: Vec<Entity<InputState>>,
@@ -247,6 +263,33 @@ impl Settings {
                         .step(1.)
                         .default_value(f32::from(config.ime.diameter))
                 });
+                let offset = f32::from(MAX_OFFSET);
+                let system_ime_hz = crate::ime_indicator::display_interval(cx)
+                    .filter(|interval| !interval.is_zero())
+                    .map_or(60., |interval| (1. / interval.as_secs_f32()).round());
+                let ime_tracking = [
+                    (-offset, offset, 1., f32::from(config.ime.offset_x)),
+                    (-offset, offset, 1., f32::from(config.ime.offset_y)),
+                    (
+                        f32::from(MIN_REFRESH_HZ),
+                        f32::from(MAX_REFRESH_HZ),
+                        1.,
+                        config
+                            .ime
+                            .refresh_hz
+                            .map_or(system_ime_hz, f32::from)
+                            .clamp(f32::from(MIN_REFRESH_HZ), f32::from(MAX_REFRESH_HZ)),
+                    ),
+                ]
+                .map(|(min, max, step, value)| {
+                    cx.new(|_| {
+                        SliderState::new()
+                            .min(min)
+                            .max(max)
+                            .step(step)
+                            .default_value(value)
+                    })
+                });
                 let ime_colors = config.ime.colors.each_ref().map(|label| {
                     cx.new(|cx| {
                         ColorPickerState::new(w, cx)
@@ -281,6 +324,21 @@ impl Settings {
                             }
                         }),
                     ];
+                    for (index, slider) in ime_tracking.iter().enumerate() {
+                        subscriptions.push(cx.subscribe(
+                            slider,
+                            move |v, _, event: &SliderEvent, cx| {
+                                if let SliderEvent::Change(SliderValue::Single(value)) = event {
+                                    match index {
+                                        0 => v.ime.offset_x = value.round() as i16,
+                                        1 => v.ime.offset_y = value.round() as i16,
+                                        _ => v.ime.refresh_hz = Some(value.round() as u16),
+                                    }
+                                    v.schedule_save(cx);
+                                }
+                            },
+                        ));
+                    }
                     for input in [
                         &screenshot_key,
                         &paste_key,
@@ -323,7 +381,9 @@ impl Settings {
                         show_on_start: config.show_settings_on_start,
                         ime: config.ime.clone(),
                         ime_diameter,
+                        ime_tracking,
                         ime_colors,
+                        system_ime_hz,
                         gif_fps: config.gif.fps,
                         gif_show_cursor: config.gif.show_cursor,
                         theme: config.theme.clone(),
@@ -372,7 +432,6 @@ impl Settings {
                         },
                         auto_check: config.updates.auto_check,
                         last_update_notice: None,
-                        page_transition: 0,
                         optional,
                         ocr_edit: config.ocr.active,
                         ocr_fields,
@@ -626,16 +685,18 @@ impl Settings {
                 if config.theme != previous.theme {
                     crate::ui::apply_theme(&config.theme, cx);
                 }
-                let pins: Vec<_> = cx
-                    .global::<Runtime>()
-                    .pins
-                    .values()
-                    .map(|p| (p.handle, p.view.clone()))
-                    .collect();
-                for (handle, view) in pins.into_iter().filter(|_| refresh_pins) {
-                    let _ = handle.update(cx, |_, w, cx| {
-                        view.update(cx, |v, cx| v.refresh_frame(w, cx))
-                    });
+                if refresh_pins {
+                    let pins: Vec<_> = cx
+                        .global::<Runtime>()
+                        .pins
+                        .values()
+                        .map(|p| (p.handle, p.view.clone()))
+                        .collect();
+                    for (handle, view) in pins {
+                        let _ = handle.update(cx, |_, w, cx| {
+                            view.update(cx, |v, cx| v.refresh_frame(w, cx))
+                        });
+                    }
                 }
                 if restart_trail {
                     crate::effects::stop(cx);
@@ -653,7 +714,6 @@ impl Settings {
                 if update_hotkeys {
                     app::refresh_tray(cx);
                 }
-                cx.refresh_windows();
             }
             Err(e) => {
                 self.save_status = format!("尚未保存：{e}；请修正输入，原设置仍然有效。");
@@ -676,7 +736,6 @@ impl Settings {
     pub(crate) fn show_section(&mut self, section: usize, cx: &mut Context<Self>) {
         if self.section != section {
             self.section = section;
-            self.page_transition = self.page_transition.wrapping_add(1);
             cx.notify();
         }
     }
@@ -963,7 +1022,7 @@ impl Settings {
             (IndicatorPosition::CaretOnly, "仅文本光标"),
             (IndicatorPosition::Pointer, "鼠标指针"),
         ];
-        let color_labels = [["英文", "中文", "日文"], ["韩文", "其他语言", "大写锁定"]];
+        let current_hz = self.ime.refresh_hz.map_or(self.system_ime_hz, f32::from);
         let content =
             div()
                 .v_flex()
@@ -1002,6 +1061,53 @@ impl Settings {
                     ),
                 ))
                 .child(row(
+                    "水平偏移",
+                    "负值向左，正值向右",
+                    tracking_slider(
+                        &self.ime_tracking[0],
+                        "水平偏移",
+                        format!("{:+} px", self.ime.offset_x),
+                    ),
+                ))
+                .child(row(
+                    "垂直偏移",
+                    "负值向上，正值向下",
+                    tracking_slider(
+                        &self.ime_tracking[1],
+                        "垂直偏移",
+                        format!("{:+} px", self.ime.offset_y),
+                    ),
+                ))
+                .child(row(
+                    "刷新率",
+                    "默认跟随主显示器",
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("ime-refresh-system")
+                                .small()
+                                .label("系统")
+                                .selected(self.ime.refresh_hz.is_none())
+                                .on_click(cx.listener(|v, _, w, cx| {
+                                    v.ime.refresh_hz = None;
+                                    let hz = v.system_ime_hz.clamp(
+                                        f32::from(MIN_REFRESH_HZ),
+                                        f32::from(MAX_REFRESH_HZ),
+                                    );
+                                    v.ime_tracking[2]
+                                        .update(cx, |slider, cx| slider.set_value(hz, w, cx));
+                                    v.schedule_save(cx);
+                                })),
+                        )
+                        .child(tracking_slider(
+                            &self.ime_tracking[2],
+                            "输入法指示灯刷新率",
+                            format!("{current_hz:.0} Hz"),
+                        )),
+                ))
+                .child(row(
                     "指示点大小",
                     "",
                     div()
@@ -1036,45 +1142,27 @@ impl Settings {
                             v.save(cx);
                         })),
                 ))
-                .child(row(
-                    "突出显示大写锁定",
-                    "",
-                    Switch::new("ime-caps")
-                        .accessibility_label("突出显示大写锁定")
-                        .checked(self.ime.show_caps_lock)
-                        .on_click(cx.listener(|v, checked, _, cx| {
-                            v.ime.show_caps_lock = *checked;
-                            v.save(cx);
-                        })),
-                ))
                 .child(
                     row(
                         "指示颜色",
                         "",
-                        div().v_flex().gap_2().children(
-                            color_labels
-                                .into_iter()
-                                .zip(self.ime_colors.as_chunks::<3>().0)
-                                .map(|(labels, pickers)| {
-                                    div().h_flex().gap_3().children(
-                                        labels.into_iter().zip(pickers).map(|(label, picker)| {
-                                            div()
-                                                .h_flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .w(px(97.))
-                                                .gap_1()
-                                                .child(crate::ui::detail(cx).child(label))
-                                                .child(
-                                                    ColorPicker::new(picker)
-                                                        .small()
-                                                        .accessibility_label(format!(
-                                                            "{label}指示颜色"
-                                                        )),
-                                                )
-                                        }),
-                                    )
-                                }),
+                        div().h_flex().gap_3().children(
+                            ["英文", "中文"].into_iter().zip(&self.ime_colors).map(
+                                |(label, picker)| {
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .w(px(97.))
+                                        .gap_1()
+                                        .child(crate::ui::detail(cx).child(label))
+                                        .child(
+                                            ColorPicker::new(picker)
+                                                .small()
+                                                .accessibility_label(format!("{label}指示颜色")),
+                                        )
+                                },
+                            ),
                         ),
                     )
                     .icon("palette"),
@@ -1413,15 +1501,7 @@ impl Render for Settings {
                                         .h(px(13.))
                                         .w(px(2.))
                                         .rounded_full()
-                                        .bg(cx.theme().primary)
-                                        .with_animation(
-                                            ("nav-indicator", self.page_transition),
-                                            Animation::new(std::time::Duration::from_millis(170))
-                                                .with_easing(|t| 1. - (1. - t).powi(3)),
-                                            |marker, t| {
-                                                marker.h(px(5. + t * 8.)).opacity(0.4 + t * 0.6)
-                                            },
-                                        ),
+                                        .bg(cx.theme().primary),
                                 )
                             })
                             .child(glyph(SECTION_ICONS[i], 15.))
@@ -2179,13 +2259,7 @@ impl Render for Settings {
                     .child(
                         content
                             .overflow_y_scrollbar()
-                            .id(("settings-scroll", self.section))
-                            .with_animation(
-                                ("settings-page-in", self.page_transition),
-                                Animation::new(std::time::Duration::from_millis(190))
-                                    .with_easing(|t| 1. - (1. - t).powi(3)),
-                                |body, t| body.opacity(0.78 + t * 0.22),
-                            ),
+                            .id(("settings-scroll", self.section)),
                     ),
             )
     }

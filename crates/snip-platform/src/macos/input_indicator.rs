@@ -5,7 +5,6 @@ use objc2_core_foundation::{
     CFArray, CFDictionary, CFGetTypeID, CFNotificationCenter, CFNotificationSuspensionBehavior,
     CFRange, CFRetained, CFString, CFType, CFTypeID, CGPoint, CGRect, CGSize,
 };
-use objc2_core_graphics::{CGEventFlags, CGEventSource, CGEventSourceStateID};
 use snip_core::geometry::Point;
 use std::{
     ffi::c_void,
@@ -58,11 +57,7 @@ impl InputModeReader {
             self.squirrel = None;
             None
         };
-        Some(InputMode {
-            language: input_language(&source_id, &language, rime_mode),
-            caps_lock: CGEventSource::flags_state(CGEventSourceStateID::CombinedSessionState)
-                .contains(CGEventFlags::MaskAlphaShift),
-        })
+        InputMode::from_language(&input_language(&source_id, &language, rime_mode))
     }
 }
 

@@ -25,6 +25,11 @@ mod desktop_windows;
 mod windows;
 #[cfg(target_os = "windows")]
 pub use desktop_windows::*;
+#[cfg(target_os = "windows")]
+#[path = "windows/indicator_caret.rs"]
+mod indicator_caret;
+#[cfg(target_os = "windows")]
+pub use indicator_caret::{IndicatorFocus, WindowsCaretReader, indicator_focus};
 #[cfg(target_os = "macos")]
 pub use macos::*;
 #[cfg(target_os = "windows")]
@@ -37,10 +42,19 @@ use snip_core::geometry::{DisplayMap, Point, Rect};
 use std::{borrow::Cow, sync::Arc};
 mod clipboard;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct InputMode {
-    /// Primary language subtag of the active layout or IME mode.
-    pub language: String,
-    pub caps_lock: bool,
+    pub language: &'static str,
+}
+
+impl InputMode {
+    fn from_language(language: &str) -> Option<Self> {
+        match language {
+            "zh" => Some(Self { language: "zh" }),
+            "en" => Some(Self { language: "en" }),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug)]

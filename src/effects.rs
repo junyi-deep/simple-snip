@@ -73,46 +73,67 @@ pub fn start(cx: &mut App) {
                 let fps = config.fps;
                 let handle = window.window_handle();
                 cx.spawn(async move |cx| {
+                    let interval = Duration::from_secs_f64(1. / f64::from(fps));
+                    let mut was_inside = false;
+                    #[cfg(target_os = "windows")]
+                    let mut raised_at: Option<Instant> = None;
                     loop {
-                        let visible = weak.read_with(cx, |v, _| v.visible).unwrap_or(false);
-                        let position = visible.then(|| {
-                            handle.update(cx, |_, w, _| {
-                                let p = cursor_in_window(w)?;
-                                #[cfg(target_os = "windows")]
-                                if p.x >= 0.
-                                    && p.y >= 0.
-                                    && p.x < f32::from(w.viewport_size().width)
-                                    && p.y < f32::from(w.viewport_size().height)
-                                {
-                                    // Settings, taskbar and other topmost windows can be
-                                    // raised without activating our app. Follow their Z order.
-                                    snip_platform::raise_overlay(app::raw(w)?)?;
+                        let started = Instant::now();
+                        let frame = handle.update(cx, |_, w, cx| {
+                            weak.update(cx, |v, cx| {
+                                if !v.visible {
+                                    was_inside = false;
+                                    return Duration::from_millis(80);
                                 }
-                                Ok::<_, anyhow::Error>(p)
+                                let size = w.viewport_size();
+                                let position = cursor_in_window(w).ok().filter(|p| {
+                                    p.x >= 0.
+                                        && p.y >= 0.
+                                        && p.x < f32::from(size.width)
+                                        && p.y < f32::from(size.height)
+                                });
+                                let time = v.start.elapsed().as_secs_f64();
+                                let had_points = !v.trail.points.is_empty();
+                                if let Some(position) = position {
+                                    if !was_inside {
+                                        v.trail.clear();
+                                    }
+                                    #[cfg(target_os = "windows")]
+                                    if (!was_inside
+                                        || raised_at.is_none_or(|last| {
+                                            last.elapsed() >= Duration::from_millis(100)
+                                        }))
+                                        && let Ok(raw) = app::raw(w)
+                                    {
+                                        // Settings/taskbar can be raised without activating us.
+                                        // Avoid competing with other topmost overlays every frame.
+                                        let _ = snip_platform::raise_overlay(raw);
+                                        raised_at = Some(Instant::now());
+                                    }
+                                    v.trail.update(position, time);
+                                } else {
+                                    v.trail.expire(time);
+                                }
+                                was_inside = position.is_some();
+                                let has_points = !v.trail.points.is_empty();
+                                if had_points || has_points {
+                                    cx.notify();
+                                }
+                                if has_points {
+                                    interval
+                                } else {
+                                    interval.max(Duration::from_millis(16))
+                                }
                             })
                         });
-                        let active = weak.update(cx, |v, cx| {
-                            if !v.visible {
-                                return false;
-                            }
-                            let had_points = !v.trail.points.is_empty();
-                            if let Some(Ok(Ok(p))) = position {
-                                v.trail.update(p, v.start.elapsed().as_secs_f64());
-                            }
-                            let active = v.trail.points.len() > 1;
-                            if had_points || active {
-                                cx.notify();
-                            }
-                            active
-                        });
-                        if active.is_err() {
+                        let Ok(Ok(delay)) = frame else {
                             break;
-                        }
-                        smol::Timer::after(Duration::from_millis(if visible {
-                            1000 / fps as u64
-                        } else {
-                            80
-                        }))
+                        };
+                        smol::Timer::after(
+                            delay
+                                .saturating_sub(started.elapsed())
+                                .max(Duration::from_millis(1)),
+                        )
                         .await;
                     }
                 })
@@ -255,12 +276,13 @@ fn trail_canvas(trail: &Trail, time: f64, config: TrailConfig) -> impl IntoEleme
     let points: Vec<_> = trail.points.iter().copied().collect();
     let life = trail.lifetime;
     let width = config.width;
+    let palette = config.palette();
     canvas(
         move |_, _, _| (),
         move |bounds, _, window, _| {
             let color = |time_at: f64, opacity: f32| {
                 let fade = (1. - (time - time_at) / life).clamp(0., 1.) as f32;
-                let [r, g, b, alpha] = config.color_at(1. - fade);
+                let [r, g, b, alpha] = palette(1. - fade);
                 rgba(
                     ((r as u32) << 24)
                         | ((g as u32) << 16)
