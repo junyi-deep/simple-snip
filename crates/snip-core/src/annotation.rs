@@ -49,12 +49,30 @@ pub enum WatermarkDensity {
     Dense,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WatermarkStyle {
     pub density: WatermarkDensity,
     pub bold: bool,
     pub angle: i16,
+    // The decoded image is shared by the live document, undo and render snapshots.
+    #[serde(skip)]
+    pub image: Option<Arc<RgbaImage>>,
+}
+
+impl WatermarkStyle {
+    pub fn image_size(&self, width: f32) -> Option<(u32, u32)> {
+        let image = self.image.as_ref()?;
+        let longest = image.width().max(image.height());
+        if longest == 0 {
+            return None;
+        }
+        let scale = (width * 6. + 12.).clamp(13., 512.) / longest as f32;
+        Some((
+            (image.width() as f32 * scale).round().max(1.) as u32,
+            (image.height() as f32 * scale).round().max(1.) as u32,
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -312,12 +330,18 @@ impl Annotation {
         }
         r.width = (right - r.x).max(1.);
         r.height = (bottom - r.y).max(1.);
-        if self.tool == Tool::Watermark && self.watermark.angle != 0 {
-            let (width, height) = rotated_size(r.width, r.height, self.watermark.angle);
-            r.x += (r.width - width) / 2.;
-            r.y += (r.height - height) / 2.;
-            r.width = width;
-            r.height = height;
+        if self.tool == Tool::Watermark {
+            if let Some((width, height)) = self.watermark.image_size(self.width) {
+                r.width = width as f32;
+                r.height = height as f32;
+            }
+            if self.watermark.angle != 0 {
+                let (width, height) = rotated_size(r.width, r.height, self.watermark.angle);
+                r.x += (r.width - width) / 2.;
+                r.y += (r.height - height) / 2.;
+                r.width = width;
+                r.height = height;
+            }
         }
         r
     }
@@ -418,6 +442,19 @@ impl Document {
         let mut output = (*self.original).clone();
         for a in &self.objects {
             if a.points.is_empty() {
+                continue;
+            }
+            if a.tool == Tool::Watermark
+                && let Some(source) = &a.watermark.image
+                && let Some((width, height)) = a.watermark.image_size(a.width)
+            {
+                let tile = imageops::resize(
+                    source.as_ref(),
+                    width,
+                    height,
+                    imageops::FilterType::Triangle,
+                );
+                draw_watermark_tile(&mut output, tile, a, width.min(height) as f32 / 2.);
                 continue;
             }
             if a.tool.is_text() {
@@ -736,14 +773,47 @@ fn rotate_watermark(tile: &RgbaImage, angle: i16) -> Option<RgbaImage> {
     Some(tile)
 }
 
-fn draw_text(image: &mut RgbaImage, font: &fontdue::Font, a: &Annotation) {
-    let spacing = match a.watermark.density {
+fn watermark_spacing(density: WatermarkDensity) -> f32 {
+    match density {
         WatermarkDensity::Single => 0.,
         WatermarkDensity::Sparse => 8.,
         WatermarkDensity::Medium => 4.,
         WatermarkDensity::Dense => 2.,
+    }
+}
+
+fn draw_watermark_tile(image: &mut RgbaImage, tile: RgbaImage, a: &Annotation, reference: f32) {
+    let size = tile.dimensions();
+    let tile = if a.watermark.angle != 0 {
+        rotate_watermark(&tile, a.watermark.angle).unwrap_or(tile)
+    } else {
+        tile
     };
-    if a.tool == Tool::Watermark && (spacing > 0. || a.watermark.angle != 0) {
+    let spacing = watermark_spacing(a.watermark.density);
+    if spacing == 0. {
+        let x = a.points[0].x + (size.0 as f32 - tile.width() as f32) / 2.;
+        let y = a.points[0].y + (size.1 as f32 - tile.height() as f32) / 2.;
+        imageops::overlay(image, &tile, x.round() as i64, y.round() as i64);
+        return;
+    }
+    let step_x = (tile.width() + (reference * spacing).ceil() as u32).max(24);
+    let step_y = (tile.height() + (reference * spacing * 0.6).ceil() as u32).max(24);
+    for (row, y) in (0..image.height()).step_by(step_y as usize).enumerate() {
+        let shift = if row % 2 == 0 {
+            0
+        } else {
+            i64::from(step_x / 2)
+        };
+        for x in (0..image.width()).step_by(step_x as usize) {
+            imageops::overlay(image, &tile, i64::from(x) - shift, i64::from(y));
+        }
+    }
+}
+
+fn draw_text(image: &mut RgbaImage, font: &fontdue::Font, a: &Annotation) {
+    if a.tool == Tool::Watermark
+        && (a.watermark.density != WatermarkDensity::Single || a.watermark.angle != 0)
+    {
         let font_px = a.width * 6. + 12.;
         let tile_width = (a.text.chars().count() as f32 * font_px * 1.3 + 4.).ceil() as u32;
         let tile_height = (font_px * 1.6 + 4.).ceil() as u32;
@@ -766,30 +836,7 @@ fn draw_text(image: &mut RgbaImage, font: &fontdue::Font, a: &Annotation) {
             return;
         }
         let tile = imageops::crop_imm(&tile, 0, 0, ink_width, tile.height()).to_image();
-        let size = tile.dimensions();
-        let tile = if a.watermark.angle != 0 {
-            rotate_watermark(&tile, a.watermark.angle).unwrap_or(tile)
-        } else {
-            tile
-        };
-        if spacing == 0. {
-            let x = a.points[0].x + (size.0 as f32 - tile.width() as f32) / 2.;
-            let y = a.points[0].y + (size.1 as f32 - tile.height() as f32) / 2.;
-            imageops::overlay(image, &tile, x.round() as i64, y.round() as i64);
-            return;
-        }
-        let step_x = (tile.width() + (font_px * spacing).ceil() as u32).max(24);
-        let step_y = (tile.height() + (font_px * spacing * 0.6).ceil() as u32).max(24);
-        for (row, y) in (0..image.height()).step_by(step_y as usize).enumerate() {
-            let shift = if row % 2 == 0 {
-                0
-            } else {
-                i64::from(step_x / 2)
-            };
-            for x in (0..image.width()).step_by(step_x as usize) {
-                imageops::overlay(image, &tile, i64::from(x) - shift, i64::from(y));
-            }
-        }
+        draw_watermark_tile(image, tile, a, font_px);
         return;
     }
     use fontdue::layout::{CoordinateSystem, Layout, LayoutSettings, TextStyle};

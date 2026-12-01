@@ -177,6 +177,7 @@ impl PinView {
             texture,
             original_size,
         } = prepared;
+        let size_to_source = original_size && placement.is_none();
         let scale = (680. / image.width() as f32)
             .min(500. / image.height() as f32)
             .min(1.);
@@ -219,6 +220,8 @@ impl PinView {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: None,
                 kind: WindowKind::Normal,
+                show: !size_to_source,
+                focus: !size_to_source,
                 is_resizable: cfg!(target_os = "macos"),
                 is_minimizable: cfg!(target_os = "macos"),
                 app_owns_titlebar_drag: true,
@@ -304,7 +307,7 @@ impl PinView {
                 })
             },
         )?;
-        if original_size && placement.is_none() {
+        if size_to_source {
             handle.update(cx, |_, w, cx| {
                 view.update(cx, |v, cx| {
                     // A source pixel maps to one physical display pixel at
@@ -320,15 +323,34 @@ impl PinView {
                         screen.origin.x + ((screen.size.width - dimensions.width) / 2.).max(px(0.));
                     let y = screen.origin.y
                         + ((screen.size.height - dimensions.height) / 2.).max(px(0.));
-                    if let Ok(raw) = app::raw(w) {
-                        let _ = snip_platform::move_window(
-                            raw,
-                            f32::from(x),
-                            f32::from(y),
-                            w.scale_factor(),
-                        );
+                    #[cfg(target_os = "windows")]
+                    if app::raw(w).is_ok() {
+                        cx.defer(move |cx| {
+                            crate::window_pool::present(
+                                handle,
+                                Some(WindowBounds::Windowed(Bounds::new(point(x, y), dimensions))),
+                                true,
+                                true,
+                                cx,
+                            )
+                        });
+                    } else {
+                        w.resize(dimensions);
                     }
-                    app::resize_pin(w, dimensions, cx);
+                    #[cfg(target_os = "macos")]
+                    {
+                        w.resize(dimensions);
+                        if let Ok(raw) = app::raw(w) {
+                            let _ = snip_platform::move_window(
+                                raw,
+                                f32::from(x),
+                                f32::from(y),
+                                w.scale_factor(),
+                            );
+                            let _ = snip_platform::show_window(raw, true);
+                        }
+                        w.activate_window();
+                    }
                     cx.notify();
                 });
             })?;
@@ -578,7 +600,7 @@ impl PinView {
             || self
                 .editor
                 .as_ref()
-                .is_some_and(|e| e.read(cx).has_ocr_result())
+                .is_some_and(|e| e.read(cx).keeps_toolbar_on_blur())
         {
             return;
         }
@@ -1199,6 +1221,26 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn pending_ocr_keeps_the_pin_editor_when_focus_changes(cx: &mut TestAppContext) {
+        let rx = setup(cx);
+        let (_, view) = pin(cx, 1, true);
+        let (other, _) = pin(cx, 2, false);
+        cx.update(|cx| {
+            let editor = view.read(cx).editor.clone().unwrap();
+            editor.update(cx, |editor, _| {
+                assert!(editor.begin_recognition().is_some())
+            });
+            other.update(cx, |_, w, _| w.activate_window()).unwrap();
+            view.update(cx, |v, cx| v.finish_if_inactive(cx));
+            assert!(
+                view.read(cx).toolbar.is_some(),
+                "switching apps closed the OCR toolbar during a scan"
+            );
+            assert!(rx.try_recv().is_err());
+        });
+    }
+
+    #[gpui_kit::test]
     fn f3_commits_open_pin_toolbar_then_reads_clipboard_after_it_closes(cx: &mut TestAppContext) {
         let rx = setup(cx);
         let (_window, view) = pin(cx, 1, true);
@@ -1230,6 +1272,31 @@ mod tests {
         };
         assert_eq!(image.pixels.dimensions(), (9, 6));
         assert_eq!(image.pixels.get_pixel(0, 0).0, [17, 31, 47, 255]);
+    }
+
+    #[gpui_kit::test]
+    fn clipboard_pin_keeps_large_images_at_original_physical_size(cx: &mut TestAppContext) {
+        setup(cx);
+        cx.update(|cx| {
+            let image = app::PreparedImage::from_clipboard(Arc::new(RgbaImage::new(1600, 1030)));
+            app::handle(Event::Pin(image, None), cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let pin = &cx.global::<Runtime>().pins[&3];
+            let handle = pin.handle;
+            let view = pin.view.clone();
+            let margin = px(cx.global::<Runtime>().config.pin.margin() * 2.);
+            handle
+                .update(cx, |_, w, cx| {
+                    let scale = w.scale_factor();
+                    let content = w.viewport_size();
+                    assert!((f32::from(content.width - margin) * scale - 1600.).abs() < 1.);
+                    assert!((f32::from(content.height - margin) * scale - 1030.).abs() < 1.);
+                    assert_eq!(view.read(cx).shown.dimensions(), (1600, 1030));
+                })
+                .unwrap();
+        });
     }
 
     #[gpui_kit::test]

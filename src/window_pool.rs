@@ -96,7 +96,9 @@ pub fn open<V: Render>(
             ) {
                 transparent_root(w, cx);
             }
-            if let Ok(raw) = crate::app::raw(w) {
+            if options.show
+                && let Ok(raw) = crate::app::raw(w)
+            {
                 let _ = snip_platform::show_window(raw, true);
             }
             if options.focus {
@@ -130,7 +132,9 @@ pub fn open<V: Render>(
         build(w, cx)
     })?;
     #[cfg(target_os = "windows")]
-    present(result.0, requested_bounds, focus, show, cx);
+    if role != Role::Pin || show || focus {
+        present(result.0, requested_bounds, focus, show, cx);
+    }
     #[cfg(target_os = "macos")]
     if matches!(
         role,

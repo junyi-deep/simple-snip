@@ -24,6 +24,7 @@ gpui_kit::assets::icon_assets!(
         GalleryVerticalEnd,
         Grid2x2,
         Highlighter,
+        Image,
         Info,
         ListOrdered,
         MoveDiagonal2,

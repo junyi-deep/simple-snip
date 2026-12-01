@@ -130,7 +130,7 @@ impl PreparedImage {
             original_size: false,
         }
     }
-    fn from_clipboard(pixels: Arc<image::RgbaImage>) -> Self {
+    pub(crate) fn from_clipboard(pixels: Arc<image::RgbaImage>) -> Self {
         let texture = texture(&pixels);
         Self {
             pixels,

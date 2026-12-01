@@ -22,7 +22,30 @@ use snip_core::{
     ocr_config::OcrConfig,
 };
 use snip_platform::{CapturedDisplay, ClipboardProvider};
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
+
+fn load_watermark_image(path: &Path) -> anyhow::Result<Arc<RgbaImage>> {
+    let file = std::fs::File::open(path)?;
+    anyhow::ensure!(
+        file.metadata()?.len() <= 24 * 1024 * 1024,
+        "水印图片文件超过 24 MB"
+    );
+    let mut reader =
+        image::ImageReader::new(std::io::BufReader::new(file)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(80 * 1024 * 1024);
+    reader.limits(limits);
+    let decoded = reader.decode()?;
+    anyhow::ensure!(decoded.width() > 0 && decoded.height() > 0, "水印图片为空");
+    let image = if decoded.width().max(decoded.height()) > 512 {
+        decoded.resize(512, 512, image::imageops::FilterType::Triangle)
+    } else {
+        decoded
+    };
+    Ok(Arc::new(image.into_rgba8()))
+}
 
 #[derive(Clone, Default)]
 struct PreferencesStore {
@@ -205,6 +228,7 @@ pub struct EditorView {
     watermark_angle: Entity<SliderState>,
     _watermark_angle_subscription: Subscription,
     rotating_watermark: bool,
+    choosing_watermark_image: bool,
     _text_subscription: Subscription,
     last_wheel: Option<std::time::Instant>,
     draft: Option<Annotation>,
@@ -271,7 +295,7 @@ impl EditorView {
         let focus = cx.focus_handle();
         focus.focus(w, cx);
         let text = cx.new(|cx| InputState::new(w, cx));
-        let watermark_input = cx.new(|cx| InputState::new(w, cx).placeholder("水印内容"));
+        let watermark_input = cx.new(|cx| InputState::new(w, cx).placeholder("输入文字水印"));
         let watermark_subscription = cx.subscribe(&watermark_input, |v, field, event, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 v.submit_watermark(field.read(cx).value().to_string(), cx);
@@ -394,14 +418,15 @@ impl EditorView {
             text_tool: Tool::Text,
             watermark: snip_core::annotation::WatermarkStyle {
                 density: snip_core::annotation::WatermarkDensity::Medium,
-                bold: false,
                 angle: preferences.watermark_angle,
+                ..Default::default()
             },
             watermark_input,
             _watermark_subscription: watermark_subscription,
             watermark_angle,
             _watermark_angle_subscription: watermark_angle_subscription,
             rotating_watermark: false,
+            choosing_watermark_image: false,
             _text_subscription: text_subscription,
             last_wheel: None,
             draft: None,
@@ -835,8 +860,25 @@ impl EditorView {
         cx.notify();
     }
     #[cfg(debug_assertions)]
-    pub(crate) fn fixture_watermark(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn fixture_watermark(
+        &mut self,
+        bitmap: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.choose_tool(Tool::Watermark, w, cx);
+        if bitmap {
+            self.set_watermark_image(
+                Arc::new(
+                    image::load_from_memory(include_bytes!("../assets/icons/app.png"))
+                        .expect("embedded application icon")
+                        .into_rgba8(),
+                ),
+                cx,
+            );
+            self.sync_size(w, cx);
+            return;
+        }
         self.width = 4.;
         self.watermark_input
             .update(cx, |t, cx| t.set_value("Simple Snip", w, cx));
@@ -846,7 +888,7 @@ impl EditorView {
     fn select_watermark(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         let annotation = &self.doc.objects[index];
         self.selected = Some(index);
-        self.watermark = annotation.watermark;
+        self.watermark = annotation.watermark.clone();
         self.rotating_watermark = false;
         self.width = annotation.width;
         self.color = annotation.color;
@@ -864,6 +906,10 @@ impl EditorView {
     }
 
     fn place_watermark(&mut self, anchor: ImagePoint, cx: &mut Context<Self>) {
+        if self.watermark.image.is_some() {
+            self.place_watermark_image(anchor, None, cx);
+            return;
+        }
         let text = self.watermark_input.read(cx).value().to_string();
         if text.trim().is_empty() {
             self.toast_last.clear();
@@ -873,6 +919,107 @@ impl EditorView {
         }
         let point = self.transform.inverse(self.text_top_left(anchor));
         self.commit_text_at(point, None, Tool::Watermark, text, cx);
+    }
+
+    fn choose_watermark_image(&mut self, w: &Window, cx: &mut Context<Self>) {
+        if self.choosing_watermark_image {
+            return;
+        }
+        self.choosing_watermark_image = true;
+        let window = w.window_handle();
+        let answer = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("选择水印图片".into()),
+        });
+        cx.spawn(async move |editor, cx| {
+            let result = match answer.await {
+                Ok(Ok(Some(paths))) => match paths.into_iter().next() {
+                    Some(path) => smol::unblock(move || load_watermark_image(&path))
+                        .await
+                        .map(Some),
+                    None => Ok(None),
+                },
+                Ok(Ok(None)) => Ok(None),
+                Ok(Err(error)) => Err(error),
+                Err(_) => Err(anyhow::anyhow!("文件选择器已关闭")),
+            };
+            let _ = window.update(cx, |_, w, cx| {
+                let _ = editor.update(cx, |v, cx| {
+                    v.choosing_watermark_image = false;
+                    if v.option_tool() == Tool::Watermark {
+                        match result {
+                            Ok(Some(image)) => {
+                                v.set_watermark_image(image, cx);
+                                v.watermark_input
+                                    .update(cx, |input, cx| input.set_value("", w, cx));
+                                v.sync_size(w, cx);
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                v.toast_last.clear();
+                                v.message = format!("无法导入水印图片：{error}");
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn set_watermark_image(&mut self, image: Arc<RgbaImage>, cx: &mut Context<Self>) {
+        let index = self.selected_watermark();
+        let center = index.map_or_else(
+            || {
+                ImagePoint::new(
+                    self.doc.original.width() as f32 / 2.,
+                    self.doc.original.height() as f32 / 2.,
+                )
+            },
+            |i| {
+                let bounds = self.doc.objects[i].bounds();
+                ImagePoint::new(bounds.x + bounds.width / 2., bounds.y + bounds.height / 2.)
+            },
+        );
+        if self.watermark.image.is_none() {
+            let edge = image.width().max(image.height()) as f32;
+            let canvas_edge = self.doc.original.width().min(self.doc.original.height()) as f32;
+            self.width = (edge.min(canvas_edge / 3.).clamp(13., 512.) - 12.) / 6.;
+        }
+        self.watermark.image = Some(image);
+        self.place_watermark_image(center, index, cx);
+    }
+
+    fn place_watermark_image(
+        &mut self,
+        center: ImagePoint,
+        index: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((width, height)) = self.watermark.image_size(self.width) else {
+            return;
+        };
+        let anchor = ImagePoint::new(center.x - width as f32 / 2., center.y - height as f32 / 2.);
+        let annotation = Annotation {
+            tool: Tool::Watermark,
+            points: vec![anchor],
+            color: self.color,
+            width: self.width,
+            text: String::new(),
+            arrow_style: ArrowStyle::default(),
+            watermark: self.watermark.clone(),
+        };
+        if let Some(index) = index {
+            self.doc.checkpoint();
+            self.doc.objects[index] = annotation;
+            self.refresh(cx);
+        } else {
+            self.add_selected(annotation, cx);
+        }
     }
     fn selected_watermark(&self) -> Option<usize> {
         self.selected.filter(|&i| {
@@ -887,6 +1034,7 @@ impl EditorView {
         if text.trim().is_empty() || self.option_tool() != Tool::Watermark {
             return;
         }
+        self.watermark.image = None;
         if let Some(index) = self.selected_watermark() {
             let a = &self.doc.objects[index];
             if a.text != text {
@@ -932,7 +1080,7 @@ impl EditorView {
     fn apply_watermark_style(&mut self, cx: &mut Context<Self>) {
         if let Some(index) = self.selected_watermark() {
             self.doc.checkpoint();
-            self.doc.objects[index].watermark = self.watermark;
+            self.doc.objects[index].watermark = self.watermark.clone();
             self.refresh(cx);
         }
         cx.notify();
@@ -972,7 +1120,11 @@ impl EditorView {
                 width: self.width,
                 text,
                 arrow_style: ArrowStyle::default(),
-                watermark: self.watermark,
+                watermark: if tool == Tool::Watermark {
+                    self.watermark.clone()
+                } else {
+                    Default::default()
+                },
             };
             self.pending_annotations
                 .push((a.clone(), self.generation + 1));
@@ -1324,7 +1476,7 @@ impl EditorView {
         .detach();
         cx.notify();
     }
-    fn begin_recognition(&mut self) -> Option<(u64, Cancellation)> {
+    pub(crate) fn begin_recognition(&mut self) -> Option<(u64, Cancellation)> {
         if self.ocr_scanning {
             return None;
         }
@@ -1780,6 +1932,9 @@ impl EditorView {
     pub fn has_ocr_result(&self) -> bool {
         self.ocr.is_some()
     }
+    pub fn keeps_toolbar_on_blur(&self) -> bool {
+        self.has_ocr_result() || self.ocr_scanning || self.choosing_watermark_image
+    }
     fn toolbar_width(&self) -> f32 {
         if self.ocr.is_some() {
             self.tools_width().max(f32::from(self.ocr_width()))
@@ -2154,16 +2309,18 @@ impl EditorView {
                             })),
                     );
                 }
-                options = options.child(
-                    Button::new("watermark-bold")
-                        .xsmall()
-                        .label("加粗")
-                        .selected(self.watermark.bold)
-                        .on_click(cx.listener(|v, _, _, cx| {
-                            v.watermark.bold = !v.watermark.bold;
-                            v.apply_watermark_style(cx);
-                        })),
-                );
+                options = options.when(self.watermark.image.is_none(), |options| {
+                    options.child(
+                        Button::new("watermark-bold")
+                            .xsmall()
+                            .label("加粗")
+                            .selected(self.watermark.bold)
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.watermark.bold = !v.watermark.bold;
+                                v.apply_watermark_style(cx);
+                            })),
+                    )
+                });
             }
             if self.tool == Tool::Number {
                 options = options
@@ -2197,10 +2354,15 @@ impl EditorView {
                             })),
                     );
             }
-            options = options.child(
-                ColorPicker::new(&self.color_picker)
-                    .small()
-                    .accessibility_label("标注颜色"),
+            options = options.when(
+                self.option_tool() != Tool::Watermark || self.watermark.image.is_none(),
+                |options| {
+                    options.child(
+                        ColorPicker::new(&self.color_picker)
+                            .small()
+                            .accessibility_label("标注颜色"),
+                    )
+                },
             );
             options = options
                 .child(
@@ -2241,6 +2403,17 @@ impl EditorView {
                 }));
             if self.option_tool() == Tool::Watermark {
                 options = options
+                    .child(
+                        Button::new("watermark-image")
+                            .xsmall()
+                            .flex_shrink_0()
+                            .icon(Icon::default().path("icons/image.svg"))
+                            .tooltip("导入或替换水印图片")
+                            .accessibility_label("导入或替换水印图片")
+                            .selected(self.watermark.image.is_some())
+                            .disabled(self.choosing_watermark_image)
+                            .on_click(cx.listener(|v, _, w, cx| v.choose_watermark_image(w, cx))),
+                    )
                     .child(
                         div().w(px(165.)).flex_shrink_0().child(
                             Input::new(&self.watermark_input)
@@ -3246,7 +3419,12 @@ pub fn render_document(
 ) -> anyhow::Result<(Document, Arc<RgbaImage>)> {
     static FONT: std::sync::OnceLock<Result<Arc<snip_core::fontdue::Font>, String>> =
         std::sync::OnceLock::new();
-    if doc.font.is_none() && doc.objects.iter().any(|a| a.tool.is_typographic()) {
+    if doc.font.is_none()
+        && doc
+            .objects
+            .iter()
+            .any(|a| a.tool.is_typographic() && a.watermark.image.is_none())
+    {
         let font = FONT.get_or_init(|| {
             snip_platform::annotation_font()
                 .map_err(|e| e.to_string())
@@ -3974,6 +4152,52 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn png_watermark_preserves_alpha_and_can_switch_back_to_text(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("logo.png");
+        let logo = RgbaImage::from_fn(80, 40, |x, _| {
+            image::Rgba([42, 117, 219, if x < 20 { 0 } else { 192 }])
+        });
+        logo.save(&path).unwrap();
+        let image = super::load_watermark_image(&path).unwrap();
+        let (window, editor) = editor(cx);
+        cx.update(|cx| {
+            window
+                .update(cx, |_, w, cx| {
+                    editor.update(cx, |v, cx| {
+                        v.choose_tool(super::Tool::Watermark, w, cx);
+                        v.watermark.density = snip_core::annotation::WatermarkDensity::Single;
+                        v.set_watermark_image(image, cx);
+                        let (rendered, first) =
+                            super::render_document(v.doc.render_snapshot(), v.transform).unwrap();
+                        assert!(rendered.font.is_none());
+                        assert_eq!(first.get_pixel(583, 215).0[3], 0);
+                        assert_eq!(first.get_pixel(620, 215).0, [42, 117, 219, 192]);
+                        v.rotate_watermark(90, cx);
+                        assert_ne!(v.doc.flatten(), *first);
+                        v.watermark.density = snip_core::annotation::WatermarkDensity::Dense;
+                        v.apply_watermark_style(cx);
+                        assert!(
+                            v.doc
+                                .flatten()
+                                .pixels()
+                                .filter(|pixel| pixel[3] > 0)
+                                .count()
+                                > first.pixels().filter(|pixel| pixel[3] > 0).count() * 2
+                        );
+                        v.submit_watermark("审批稿".into(), cx);
+                        assert!(v.doc.objects[0].watermark.image.is_none());
+                        assert_eq!(v.doc.objects[0].text, "审批稿");
+                        v.doc.undo();
+                        assert!(v.doc.objects[0].watermark.image.is_some());
+                        assert!(v.doc.original.pixels().all(|p| p.0 == [0; 4]));
+                    });
+                })
+                .unwrap();
+        });
+    }
+
+    #[gpui_kit::test]
     fn capture_watermark_enter_places_a_new_stamp(cx: &mut TestAppContext) {
         let (window, editor) = editor(cx);
         cx.update(|cx| {
@@ -4092,6 +4316,49 @@ mod tests {
                 v.doc.undo();
                 assert_eq!(v.doc.objects[0].text, "初稿");
             });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn ocr_panel_matches_the_toolbar_and_copies_selected_text_with_the_keyboard(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::VisualTestContext;
+        let (window, editor) = editor(cx);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.update(|w, cx| {
+            editor.update(cx, |v, cx| {
+                v.host = EditorHost::Capture;
+                v.fixture_ocr_text("first second\nthird", cx);
+            });
+            let _ = w.draw(cx);
+            let field = editor.read(cx).ocr_field.clone();
+            field.update(cx, |field, cx| field.focus(w, cx));
+            let _ = w.draw(cx);
+        });
+        cx.run_until_parked();
+        visual.update(|w, cx| {
+            let _ = w.draw(cx);
+        });
+        let tools = visual.debug_bounds("annotation-tools-panel").unwrap();
+        let result = visual.debug_bounds("annotation-ocr-panel").unwrap();
+        assert_eq!(tools.size.width, result.size.width);
+        cx.simulate_keystrokes(
+            window,
+            if cfg!(target_os = "macos") {
+                "cmd-a left shift-right shift-right cmd-c"
+            } else {
+                "ctrl-a left shift-right shift-right ctrl-c"
+            },
+        );
+        cx.update(|cx| {
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("fi")
+            );
+            assert!(editor.read(cx).has_ocr_result());
         });
     }
 

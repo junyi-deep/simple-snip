@@ -74,6 +74,12 @@ pub fn run(cx: &mut App) {
                         let handle = crate::settings::Settings::open_section(11, cx)?;
                         cx.global_mut::<Runtime>().settings = Some(handle);
                     }
+                    "clipboard-pin" => {
+                        app::handle(
+                            crate::app::Event::Pin(app::PreparedImage::from_clipboard(image), None),
+                            cx,
+                        );
+                    }
                     "pin" | "long" => {
                         backdrop(image.clone(), bounds, cx)?;
                         let image = if mode == "long" {

@@ -121,7 +121,12 @@ impl Overlay {
                     && std::env::args().any(|a| {
                         matches!(
                             a.as_str(),
-                            "annotation" | "ocr-result" | "ocr-preview" | "ocr-code" | "watermark"
+                            "annotation"
+                                | "ocr-result"
+                                | "ocr-preview"
+                                | "ocr-code"
+                                | "watermark"
+                                | "watermark-image"
                         )
                     })))
         {
@@ -147,9 +152,15 @@ impl Overlay {
                                 }
                                 #[cfg(debug_assertions)]
                                 if crate::is_docs_demo()
-                                    && std::env::args().any(|a| a == "watermark")
+                                    && std::env::args().any(|a| {
+                                        matches!(a.as_str(), "watermark" | "watermark-image")
+                                    })
                                 {
-                                    v.fixture_watermark(w, cx);
+                                    v.fixture_watermark(
+                                        std::env::args().any(|a| a == "watermark-image"),
+                                        w,
+                                        cx,
+                                    );
                                 }
                                 #[cfg(debug_assertions)]
                                 if crate::is_docs_demo()
