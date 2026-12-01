@@ -1,5 +1,23 @@
 # 实际测试记录
 
+## v0.0.29 · 输入法状态、光标定位与设置样式
+
+在系统仍报告简体鼠须管输入源时，实际运行鼠须管 1.1.2 的 `--getascii`，确认其内部状态为 ASCII。旧版浮窗仍是中文配色。前台 Chrome 中的旧版浮窗还回退到了鼠标位置。回归覆盖鼠须管的状态优先级、普通输入源回退、零宽光标矩形、浏览器文本标记、相邻字形及负坐标显示器上的位置。
+
+macOS 原生窗口实拍复查了最小尺寸深色设置的 12 个页面，以及常规尺寸的浅色「通用」和「输入法指示器」。确认侧栏的最后一项、各页图标、六个色板和辅助功能提示可见。复现命令为 `target/debug/simple-snip --docs-demo settings-light 11` 或 `target/debug/simple-snip --docs-demo settings-dark 11`。查看 [浅色实拍](ui-screenshots/v0.0.29-ime-light.png) 和 [最小尺寸深色实拍](ui-screenshots/v0.0.29-ime-dark.png)。
+
+用 `target/debug/simple-snip --docs-demo ime` 复现浮窗首次呈现时的全透明画面。窗口初始化时直接载入当前指示样式后，同一环境的原生窗口截图显示蓝色 EN 指示点和透明背景，原生窗口属性确认置顶、鼠标穿透。查看 [指示器实拍](ui-screenshots/v0.0.29-ime-badge.png)。
+
+修复后尝试前台应用实测时，本机处于锁屏状态。鼠须管物理切换及 ChatGPT 输入框文本光标跟随仍需解锁后，在当前签名具有辅助功能授权的情况下复测。先开启偏好设置中的「显示输入法指示器」，然后用「仅文本光标」在普通文本框排除鼠标回退，再切换鼠须管中英文，观察光标下方指示点。
+
+## 2026-11-30 · 开机自启动与输入法指示器
+
+在 macOS ARM64 上用独立应用包验证 `SMAppService.mainApp` 注册为 Enabled 后可注销回 NotRegistered。测试项已注销，没有修改已安装的 Simple Snip。另用 `target/debug/simple-snip --docs-demo ime` 验证真实 GPUI 设置窗口和约 58×32 逻辑像素的置顶指示器创建，原生日志确认窗口透明且鼠标穿透。测试期间系统处于锁屏状态，未验收物理鼠标移动、文本光标跟随或输入源切换的目视效果。
+
+macOS workspace 146 项 Rust 自动测试通过，覆盖旧配置默认开启自启动、保留关闭状态、输入法设置自动保存、大写锁定优先级、鼠标回退和负坐标屏幕边界。格式检查和 Clippy 通过。Windows AMD64 的平台 crate 通过交叉编译检查和 Clippy。完整 Windows GUI 交叉检查停在 GPUI 资源编译缺少 `llvm-rc`，Windows 桌面操作未验收。
+
+桌面验收时，在「通用」关闭或开启自启动，核对系统登录项并重新登录。打开输入法指示器，分别切换中文、英文和 Caps Lock，检查鼠标与文本光标模式，在屏幕边缘确认位置后分别执行截图和 GIF 录制。macOS 的文本光标模式还需分别检查辅助功能授权及未授权时的回退。
+
 ## v0.0.28 发布与本机安装
 
 [标签流水线](https://github.com/junyi-deep/simple-snip/actions/runs/46016713804) 在 Windows AMD64 和 macOS ARM64 原生运行器通过格式化、编译检查、Clippy、测试、发布构建和打包。Windows 144 项、macOS 142 项 Rust 自动测试通过，分别有 3 项和 4 项需真实桌面的测试默认跳过。macOS 的 6 项分发流程测试通过。发布标签指向 `b4af6f649e8f2d4360bcf98d8b5422bf94244aa8`。

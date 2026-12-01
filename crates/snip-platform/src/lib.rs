@@ -4,13 +4,27 @@
 )))]
 compile_error!("Only macos-arm64 and win-amd64 are supported");
 #[cfg(target_os = "macos")]
+mod desktop_macos;
+#[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 mod macos_hotkeys;
 #[cfg(target_os = "macos")]
+pub use desktop_macos::*;
+#[cfg(target_os = "macos")]
+#[path = "macos/input_indicator.rs"]
+mod input_indicator_macos;
+#[cfg(target_os = "macos")]
+pub use input_indicator_macos::{InputModeReader, caret_position, foreground_application_pid};
+#[cfg(target_os = "macos")]
 pub use macos_hotkeys::NativeHotkeyManager;
 #[cfg(target_os = "windows")]
+#[path = "windows/desktop.rs"]
+mod desktop_windows;
+#[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "windows")]
+pub use desktop_windows::*;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 #[cfg(target_os = "windows")]
@@ -22,6 +36,12 @@ use raw_window_handle::RawWindowHandle;
 use snip_core::geometry::{DisplayMap, Point, Rect};
 use std::{borrow::Cow, sync::Arc};
 mod clipboard;
+
+pub struct InputMode {
+    /// Primary language subtag of the active layout or IME mode.
+    pub language: String,
+    pub caps_lock: bool,
+}
 
 #[derive(Debug)]
 pub struct ScreenPermissionDenied;

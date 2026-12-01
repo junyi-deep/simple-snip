@@ -11,6 +11,7 @@ pub enum Role {
     Preview,
     Menu,
     Trail,
+    ImeIndicator,
 }
 #[derive(Default)]
 struct Pool(std::collections::HashMap<Role, Vec<AnyWindowHandle>>);
@@ -89,7 +90,10 @@ pub fn open<V: Render>(
                 view = Some(content.clone());
                 gpui_kit::base::Root::new(content, w, cx)
             });
-            if matches!(role, Role::Trail | Role::Pin | Role::Task) {
+            if matches!(
+                role,
+                Role::Trail | Role::Pin | Role::Task | Role::ImeIndicator
+            ) {
                 transparent_root(w, cx);
             }
             if let Ok(raw) = crate::app::raw(w) {
@@ -128,8 +132,10 @@ pub fn open<V: Render>(
     #[cfg(target_os = "windows")]
     present(result.0, requested_bounds, focus, show, cx);
     #[cfg(target_os = "macos")]
-    if matches!(role, Role::Capture | Role::Trail | Role::Task | Role::Pin)
-        && let Some(WindowBounds::Windowed(bounds)) = bounds
+    if matches!(
+        role,
+        Role::Capture | Role::Trail | Role::Task | Role::Pin | Role::ImeIndicator
+    ) && let Some(WindowBounds::Windowed(bounds)) = bounds
     {
         result.0.update(cx, |_, w, _| {
             if let Ok(raw) = crate::app::raw(w) {
@@ -142,7 +148,10 @@ pub fn open<V: Render>(
             }
         })?;
     }
-    if matches!(role, Role::Trail | Role::Pin | Role::Task) {
+    if matches!(
+        role,
+        Role::Trail | Role::Pin | Role::Task | Role::ImeIndicator
+    ) {
         result.0.update(cx, |_, w, cx| transparent_root(w, cx))?;
     }
     Ok(result)

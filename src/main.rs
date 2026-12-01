@@ -11,6 +11,7 @@ mod docs_demo;
 mod editor;
 mod effects;
 mod hotkeys;
+mod ime_indicator;
 mod ocr_text;
 mod ocr_worker;
 mod overlay;

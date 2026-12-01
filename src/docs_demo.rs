@@ -24,7 +24,7 @@ pub fn run(cx: &mut App) {
         .next()
         .and_then(|index| index.parse::<usize>().ok())
         .unwrap_or(0)
-        .min(10);
+        .min(11);
     let screen = cx
         .displays()
         .into_iter()
@@ -63,6 +63,15 @@ pub fn run(cx: &mut App) {
                             TrailColorMode::Gradient;
                         crate::effects::start(cx);
                         let handle = crate::settings::Settings::open_section(6, cx)?;
+                        cx.global_mut::<Runtime>().settings = Some(handle);
+                    }
+                    "ime" => {
+                        let config = &mut cx.global_mut::<Runtime>().config.ime;
+                        config.enabled = true;
+                        config.position = snip_core::ime::IndicatorPosition::Pointer;
+                        config.show_label = true;
+                        crate::ime_indicator::sync(cx);
+                        let handle = crate::settings::Settings::open_section(11, cx)?;
                         cx.global_mut::<Runtime>().settings = Some(handle);
                     }
                     "pin" | "long" => {

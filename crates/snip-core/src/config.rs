@@ -11,6 +11,7 @@ use std::{
 #[serde(default)]
 pub struct Config {
     pub version: u32,
+    pub launch_at_login: bool,
     pub show_settings_on_start: bool,
     pub theme: String,
     pub save_directory: PathBuf,
@@ -19,6 +20,7 @@ pub struct Config {
     pub hotkeys: BTreeMap<String, String>,
     pub gif: GifConfig,
     pub trail: TrailConfig,
+    pub ime: crate::ime::IndicatorConfig,
     pub updates: UpdateConfig,
     pub pin: PinConfig,
     pub ocr: crate::ocr_config::OcrConfig,
@@ -185,6 +187,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             version: 1,
+            launch_at_login: true,
             show_settings_on_start: true,
             theme: "system".into(),
             save_directory: dirs::picture_dir()
@@ -198,6 +201,7 @@ impl Default for Config {
             ]),
             gif: GifConfig::default(),
             trail: TrailConfig::default(),
+            ime: Default::default(),
             updates: UpdateConfig::default(),
             pin: PinConfig::default(),
             ocr: Default::default(),
@@ -213,6 +217,7 @@ impl Config {
     }
     pub fn validate(&self) -> Result<()> {
         self.ocr.validate()?;
+        self.ime.validate()?;
         self.pin.color()?;
         ensure!(
             self.pin.border_width.is_finite() && (0.0..=8.0).contains(&self.pin.border_width),
@@ -300,6 +305,25 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn login_defaults_on_and_indicator_settings_round_trip() {
+        let mut config: Config = toml::from_str("version = 1\n").unwrap();
+        assert!(config.launch_at_login);
+        assert!(!config.ime.enabled);
+        config.launch_at_login = false;
+        config.ime.enabled = true;
+        config.ime.position = crate::ime::IndicatorPosition::Pointer;
+        config.ime.diameter = 12;
+        config.ime.colors[1] = "#78C98FFF".into();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        config.save(&path).unwrap();
+        let (reloaded, warning) = Config::load(&path);
+        assert!(warning.is_none());
+        assert!(!reloaded.launch_at_login);
+        assert_eq!(reloaded.ime, config.ime);
+    }
+
     #[test]
     fn gif_cursor_defaults_on_for_legacy_settings_and_preserves_opt_out() {
         let mut config: Config = toml::from_str("[gif]\nfps = 10\n").unwrap();

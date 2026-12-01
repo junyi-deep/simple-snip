@@ -8,6 +8,7 @@ use gpui_kit::{
         input::{Input, InputEvent, InputState},
         notification::{Notification, NotificationDelivery},
         scroll::ScrollableElement,
+        slider::{Slider, SliderEvent, SliderState, SliderValue},
         switch::Switch,
         *,
     },
@@ -16,6 +17,22 @@ use gpui_kit::{
 use snip_core::config::{
     Config, ProxyMode, TrailAnimation, TrailColorMode, TrailConfig, UpdateConfig,
 };
+use snip_core::ime::{IndicatorConfig, IndicatorPosition, parse_color};
+
+const SECTION_ICONS: [&str; 12] = [
+    "settings-2",
+    "frame",
+    "square",
+    "gallery-vertical-end",
+    "play",
+    "case-sensitive",
+    "asterisk",
+    "square-terminal",
+    "folder-closed",
+    "palette",
+    "download",
+    "case-sensitive",
+];
 
 fn picker_hex(picker: &Entity<ColorPickerState>, cx: &App) -> String {
     let color = picker
@@ -60,6 +77,7 @@ fn merge_settings(mut current: Config, baseline: &Config, draft: &Config) -> Con
         )+ };
     }
     merge!(
+        launch_at_login,
         show_settings_on_start,
         theme,
         format,
@@ -76,6 +94,7 @@ fn merge_settings(mut current: Config, baseline: &Config, draft: &Config) -> Con
         trail.color_mode,
         trail.primary_color,
         trail.secondary_color,
+        ime,
         pin.border_color,
         pin.border_width,
         pin.shadow,
@@ -90,7 +109,11 @@ pub struct Settings {
     section: usize,
     baseline: Config,
     config_path: std::path::PathBuf,
+    launch_at_login: bool,
     show_on_start: bool,
+    ime: IndicatorConfig,
+    ime_diameter: Entity<SliderState>,
+    ime_colors: [Entity<ColorPickerState>; 6],
     gif_fps: u32,
     gif_show_cursor: bool,
     theme: String,
@@ -217,6 +240,19 @@ impl Settings {
                 let trail_secondary = cx.new(|cx| {
                     ColorPickerState::new(w, cx).default_value(color(&config.trail.secondary_color))
                 });
+                let ime_diameter = cx.new(|_| {
+                    SliderState::new()
+                        .min(5.)
+                        .max(16.)
+                        .step(1.)
+                        .default_value(f32::from(config.ime.diameter))
+                });
+                let ime_colors = config.ime.colors.each_ref().map(|label| {
+                    cx.new(|cx| {
+                        ColorPickerState::new(w, cx)
+                            .default_value(rgba(parse_color(label).unwrap_or(0x9ba8beff)))
+                    })
+                });
                 let password = cx
                     .try_global::<crate::updates::Updates>()
                     .map(|v| v.password.clone())
@@ -238,6 +274,12 @@ impl Settings {
                         cx.observe(&trail_secondary, |_, _, cx| cx.notify()),
                         cx.observe(&trail_width, |_, _, cx| cx.notify()),
                         cx.observe(&trail_life, |_, _, cx| cx.notify()),
+                        cx.subscribe(&ime_diameter, |v, _, event: &SliderEvent, cx| {
+                            if let SliderEvent::Change(SliderValue::Single(value)) = event {
+                                v.ime.diameter = value.round() as u8;
+                                v.schedule_save(cx);
+                            }
+                        }),
                     ];
                     for input in [
                         &screenshot_key,
@@ -260,7 +302,10 @@ impl Settings {
                             }
                         }));
                     }
-                    for picker in [&trail_primary, &trail_secondary, &pin_border_color] {
+                    for picker in [&trail_primary, &trail_secondary, &pin_border_color]
+                        .into_iter()
+                        .chain(&ime_colors)
+                    {
                         subscriptions.push(cx.subscribe(
                             picker,
                             |v, _, event: &ColorPickerEvent, cx| {
@@ -274,7 +319,11 @@ impl Settings {
                         section: 0,
                         baseline: config.clone(),
                         config_path: Config::path(),
+                        launch_at_login: config.launch_at_login,
                         show_on_start: config.show_settings_on_start,
+                        ime: config.ime.clone(),
+                        ime_diameter,
+                        ime_colors,
                         gif_fps: config.gif.fps,
                         gif_show_cursor: config.gif.show_cursor,
                         theme: config.theme.clone(),
@@ -466,7 +515,13 @@ impl Settings {
         self.pending = false;
         let result = (|| -> anyhow::Result<Config> {
             let mut c = self.baseline.clone();
+            c.launch_at_login = self.launch_at_login;
             c.show_settings_on_start = self.show_on_start;
+            c.ime = self.ime.clone();
+            c.ime.colors = self
+                .ime_colors
+                .each_ref()
+                .map(|picker| picker_hex(picker, cx));
             c.gif.fps = self.gif_fps;
             c.gif.show_cursor = self.gif_show_cursor;
             c.theme = self.theme.clone();
@@ -559,6 +614,15 @@ impl Settings {
                 let update_hotkeys = config.hotkeys != previous.hotkeys;
                 cx.global_mut::<Runtime>().config = config.clone();
                 self.baseline = draft;
+                if config.launch_at_login != previous.launch_at_login
+                    && !cfg!(test)
+                    && !crate::is_docs_demo()
+                {
+                    cx.defer(app::sync_login_item);
+                }
+                if config.ime != previous.ime {
+                    crate::ime_indicator::sync(cx);
+                }
                 if config.theme != previous.theme {
                     crate::ui::apply_theme(&config.theme, cx);
                 }
@@ -891,6 +955,144 @@ impl Settings {
             proxy_username: self.proxy_username.read(cx).value().to_string(),
         }
     }
+
+    fn ime_settings(&self, cx: &Context<Self>) -> impl IntoElement {
+        let color = picker_hex(&self.ime_colors[0], cx);
+        let positions = [
+            (IndicatorPosition::CaretOrPointer, "优先文本光标"),
+            (IndicatorPosition::CaretOnly, "仅文本光标"),
+            (IndicatorPosition::Pointer, "鼠标指针"),
+        ];
+        let color_labels = [["英文", "中文", "日文"], ["韩文", "其他语言", "大写锁定"]];
+        let content =
+            div()
+                .v_flex()
+                .gap_2()
+                .child(
+                    row(
+                        "显示输入法指示器",
+                        "",
+                        Switch::new("ime-enabled")
+                            .accessibility_label("显示输入法指示器")
+                            .checked(self.ime.enabled)
+                            .on_click(cx.listener(|v, checked, _, cx| {
+                                v.ime.enabled = *checked;
+                                v.save(cx);
+                            })),
+                    )
+                    .icon("case-sensitive"),
+                )
+                .child(row(
+                    "跟随位置",
+                    "应用未提供光标位置时可跟随鼠标",
+                    div().h_flex().flex_wrap().gap_1().children(
+                        positions
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (position, label))| {
+                                Button::new(("ime-position", i))
+                                    .small()
+                                    .label(label)
+                                    .selected(self.ime.position == position)
+                                    .on_click(cx.listener(move |v, _, _, cx| {
+                                        v.ime.position = position;
+                                        v.save(cx);
+                                    }))
+                            }),
+                    ),
+                ))
+                .child(row(
+                    "指示点大小",
+                    "",
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Slider::new(&self.ime_diameter)
+                                .w(px(104.))
+                                .accessibility_label("输入法指示点大小"),
+                        )
+                        .child(
+                            div()
+                                .w_6()
+                                .text_right()
+                                .child(self.ime.diameter.to_string()),
+                        )
+                        .child(crate::ime_indicator::badge(
+                            parse_color(&color).unwrap_or(0x36a9efff),
+                            self.ime.show_label.then(|| "EN".to_owned()),
+                            self.ime.diameter,
+                        )),
+                ))
+                .child(row(
+                    "显示语言标签",
+                    "",
+                    Switch::new("ime-label")
+                        .accessibility_label("显示输入法语言标签")
+                        .checked(self.ime.show_label)
+                        .on_click(cx.listener(|v, checked, _, cx| {
+                            v.ime.show_label = *checked;
+                            v.save(cx);
+                        })),
+                ))
+                .child(row(
+                    "突出显示大写锁定",
+                    "",
+                    Switch::new("ime-caps")
+                        .accessibility_label("突出显示大写锁定")
+                        .checked(self.ime.show_caps_lock)
+                        .on_click(cx.listener(|v, checked, _, cx| {
+                            v.ime.show_caps_lock = *checked;
+                            v.save(cx);
+                        })),
+                ))
+                .child(
+                    row(
+                        "指示颜色",
+                        "",
+                        div().v_flex().gap_2().children(
+                            color_labels
+                                .into_iter()
+                                .zip(self.ime_colors.as_chunks::<3>().0)
+                                .map(|(labels, pickers)| {
+                                    div().h_flex().gap_3().children(
+                                        labels.into_iter().zip(pickers).map(|(label, picker)| {
+                                            div()
+                                                .h_flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .w(px(97.))
+                                                .gap_1()
+                                                .child(crate::ui::detail(cx).child(label))
+                                                .child(
+                                                    ColorPicker::new(picker)
+                                                        .small()
+                                                        .accessibility_label(format!(
+                                                            "{label}指示颜色"
+                                                        )),
+                                                )
+                                        }),
+                                    )
+                                }),
+                        ),
+                    )
+                    .icon("palette"),
+                );
+        #[cfg(target_os = "macos")]
+        let content = content.when(
+            self.ime.position != IndicatorPosition::Pointer && !snip_platform::accessibility_permission(),
+            |d| d.child(row(
+                "文本光标权限", "请允许当前安装的 Simple Snip。升级后若旧条目已开启但仍不可用，可移除后重新添加。",
+                Button::new("ime-accessibility-settings").small().outline().label("打开系统设置")
+                    .on_click(|_, _, cx| {
+                        cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+                    }),
+            )),
+        );
+        content
+    }
+
     fn check_updates(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.update_busy {
             return;
@@ -1139,19 +1341,7 @@ impl Render for Settings {
             "保存与历史",
             "外观",
             "软件更新",
-        ];
-        let icons = [
-            "settings-2",
-            "frame",
-            "square",
-            "gallery-vertical-end",
-            "play",
-            "case-sensitive",
-            "asterisk",
-            "square-terminal",
-            "folder-closed",
-            "palette",
-            "download",
+            "输入法指示器",
         ];
         let mut nav = div()
             .id("settings-navigation")
@@ -1190,7 +1380,8 @@ impl Render for Settings {
                             .child("Simple Snip"),
                     ),
             );
-        for (i, name) in names.iter().enumerate() {
+        for i in [0, 1, 2, 3, 4, 5, 6, 11, 7, 8, 9, 10] {
+            let name = &names[i];
             if let Some(group) = match i {
                 0 => Some("工作流"),
                 6 => Some("偏好"),
@@ -1203,7 +1394,7 @@ impl Render for Settings {
                 Button::new(("section", i))
                     .ghost()
                     .w_full()
-                    .h(px(29.))
+                    .h(px(27.))
                     .tab_stop(true)
                     .accessibility_label(*name)
                     .child(
@@ -1233,11 +1424,7 @@ impl Render for Settings {
                                         ),
                                 )
                             })
-                            .child(
-                                Icon::default()
-                                    .path(format!("icons/{}.svg", icons[i]))
-                                    .size(px(15.)),
-                            )
+                            .child(glyph(SECTION_ICONS[i], 15.))
                             .child(div().min_w_0().text_ellipsis().child(*name)),
                     )
                     .selected(self.section == i)
@@ -1263,12 +1450,7 @@ impl Render for Settings {
                     .items_center()
                     .gap_2()
                     .mb_3()
-                    .child(
-                        Icon::default()
-                            .path(format!("icons/{}.svg", icons[self.section]))
-                            .size(px(19.))
-                            .text_color(cx.theme().primary),
-                    )
+                    .child(glyph(SECTION_ICONS[self.section], 19.).text_color(cx.theme().primary))
                     .child(
                         div()
                             .text_size(px(crate::ui::HEADING))
@@ -1321,6 +1503,38 @@ impl Render for Settings {
                                 })),
                         )
                         .icon("bell"),
+                    )
+                    .child(
+                        row(
+                            "开机自启动",
+                            app::login_item_error(cx).unwrap_or("登录系统后启动 Simple Snip"),
+                            div()
+                                .h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    Button::new("login-item-settings")
+                                        .small()
+                                        .ghost()
+                                        .label("系统设置")
+                                        .on_click(|_, _, _cx| {
+                                            #[cfg(target_os = "macos")]
+                                            snip_platform::open_login_item_settings();
+                                            #[cfg(target_os = "windows")]
+                                            _cx.open_url("ms-settings:startupapps");
+                                        }),
+                                )
+                                .child(
+                                    Switch::new("launch-at-login")
+                                        .accessibility_label("开机自启动")
+                                        .checked(self.launch_at_login)
+                                        .on_click(cx.listener(|v, checked, _, cx| {
+                                            v.launch_at_login = *checked;
+                                            v.save(cx);
+                                        })),
+                                ),
+                        )
+                        .icon("power"),
                     )
                     .child(
                         row(
@@ -1799,6 +2013,7 @@ impl Render for Settings {
                 );
             }
 
+            11 => content = content.child(self.ime_settings(cx)),
             _ => {
                 let proxy_modes = div().h_flex().gap_1().children(
                     [
@@ -1978,9 +2193,9 @@ impl Render for Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, DownloadEvent, Runtime, Settings, merge_settings};
+    use super::{Config, DownloadEvent, Runtime, SECTION_ICONS, Settings, merge_settings};
     use gpui_kit::component::WindowExt;
-    use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+    use gpui_kit::{AnyWindowHandle, AssetSource, Entity, TestAppContext};
     use std::time::Duration;
 
     fn fixture(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Settings>, tempfile::TempDir) {
@@ -2161,6 +2376,45 @@ mod tests {
                 assert_eq!(cx.global::<Runtime>().config.trail.show_in_capture, enabled)
             });
         }
+    }
+
+    #[test]
+    fn settings_navigation_icons_are_embedded() {
+        for name in SECTION_ICONS.into_iter().chain(["power", "info"]) {
+            let path = format!("icons/{name}.svg");
+            assert!(
+                matches!(crate::ui::Assets.load(&path), Ok(Some(bytes)) if !bytes.is_empty()),
+                "missing settings icon {path}"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn ime_preferences_and_login_opt_out_save_from_settings(cx: &mut TestAppContext) {
+        let (handle, view, directory) = fixture(cx);
+        cx.update(|cx| {
+            handle
+                .update(cx, |_, w, cx| {
+                    view.update(cx, |settings, cx| {
+                        assert!(settings.launch_at_login);
+                        settings.show_section(11, cx);
+                        settings.launch_at_login = false;
+                        settings.ime.show_label = true;
+                        settings.ime.position = snip_core::ime::IndicatorPosition::Pointer;
+                        settings.save(cx);
+                    });
+                    let _ = w.draw(cx);
+                })
+                .unwrap();
+        });
+        let (saved, error) = Config::load(&directory.path().join("config.toml"));
+        assert!(error.is_none());
+        assert!(!saved.launch_at_login);
+        assert!(saved.ime.show_label);
+        assert_eq!(
+            saved.ime.position,
+            snip_core::ime::IndicatorPosition::Pointer
+        );
     }
 
     #[gpui_kit::test]

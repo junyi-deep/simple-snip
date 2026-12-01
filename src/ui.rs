@@ -4,11 +4,13 @@ use gpui_kit::*;
 use std::{borrow::Cow, rc::Rc};
 
 gpui_kit::assets::icon_assets!(
-    EditingIcons,
+    AppIcons,
     [
         ArrowUpRight,
+        Asterisk,
         Bell,
         Braces,
+        CaseSensitive,
         Circle,
         Download,
         Diamond,
@@ -17,21 +19,31 @@ gpui_kit::assets::icon_assets!(
         ExternalLink,
         Eye,
         EyeOff,
+        FolderClosed,
+        Frame,
+        GalleryVerticalEnd,
         Grid2x2,
         Highlighter,
+        Info,
         ListOrdered,
         MoveDiagonal2,
         Monitor,
         Moon,
         MousePointer2,
+        Palette,
         Pencil,
         Pin,
+        Play,
+        Power,
         RectangleHorizontal,
         RefreshCw,
         Save,
         ScanText,
+        Settings2,
         Slash,
         Spline,
+        Square,
+        SquareTerminal,
         Stamp,
         Sun,
         TextWrap,
@@ -43,7 +55,7 @@ gpui_kit::assets::icon_assets!(
 pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
-        if let Some(bytes) = EditingIcons.load(path)? {
+        if let Some(bytes) = AppIcons.load(path)? {
             return Ok(Some(bytes));
         }
         gpui_kit::assets::Assets.load(path)
@@ -51,7 +63,7 @@ impl AssetSource for Assets {
 
     fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
         let mut paths = gpui_kit::assets::Assets.list(path)?;
-        paths.extend(EditingIcons.list(path)?);
+        paths.extend(AppIcons.list(path)?);
         paths.sort();
         paths.dedup();
         Ok(paths)

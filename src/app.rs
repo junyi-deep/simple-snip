@@ -180,6 +180,25 @@ pub struct Runtime {
 struct HotkeyRetryControl(std::sync::Arc<std::sync::atomic::AtomicBool>);
 impl Global for HotkeyRetryControl {}
 impl Global for Runtime {}
+
+struct LoginItemStatus(Option<String>);
+impl Global for LoginItemStatus {}
+
+pub fn login_item_error(cx: &App) -> Option<&str> {
+    cx.try_global::<LoginItemStatus>()?.0.as_deref()
+}
+
+pub fn sync_login_item(cx: &mut App) {
+    let enabled = cx.global::<Runtime>().config.launch_at_login;
+    let error = snip_platform::configure_login_item(enabled)
+        .err()
+        .map(|error| error.to_string());
+    if let Some(error) = &error {
+        tracing::warn!(%error, enabled, "login item configuration failed");
+    }
+    cx.set_global(LoginItemStatus(error));
+    cx.refresh_windows();
+}
 #[cfg(test)]
 pub(crate) fn init_test_runtime(cx: &mut App) -> async_channel::Receiver<Event> {
     let (tx, rx) = async_channel::bounded(32);
@@ -514,6 +533,8 @@ pub fn start(cx: &mut App, smoke_test: bool) {
     crate::ui::install_theme(&theme, cx);
     if !smoke_test {
         crate::updates::start(cx);
+        cx.defer(sync_login_item);
+        crate::ime_indicator::sync(cx);
     }
     if cx.global::<Runtime>().config.show_settings_on_start {
         open_settings(cx);
@@ -733,6 +754,7 @@ pub(crate) fn handle(event: Event, cx: &mut App) {
             Command::Quit => {
                 close_overlays(cx);
                 crate::effects::stop(cx);
+                crate::ime_indicator::stop(cx);
                 cx.global_mut::<Runtime>().hotkeys.take();
                 if let Some(tray) = cx.global_mut::<Runtime>().tray.take() {
                     let _ = tray.close(cx);
@@ -917,13 +939,14 @@ fn start_capture(mode: CaptureMode, cx: &mut App) {
             return;
         }
     };
+    let needs_settle =
+        !cx.global::<Runtime>().trails.is_empty() || crate::ime_indicator::visible(cx);
     cx.global_mut::<Runtime>().capture_busy = true;
     set_trails_visible(cx, false);
     let tx = cx.global::<Runtime>().tx.clone();
-    let has_trails = !cx.global::<Runtime>().trails.is_empty();
-    // Give the compositor time to remove the trail before sampling the desktop.
+    // Let the compositor remove our effects before sampling the desktop.
     cx.spawn(async move |_| {
-        if has_trails {
+        if needs_settle {
             smol::Timer::after(std::time::Duration::from_millis(
                 if cfg!(target_os = "windows") { 35 } else { 70 },
             ))
@@ -1087,6 +1110,9 @@ pub fn close_overlays(cx: &mut App) {
     });
 }
 pub fn set_trails_visible(cx: &mut App, show: bool) {
+    if !show {
+        crate::ime_indicator::hide(cx);
+    }
     let handles = cx.global::<Runtime>().trails.clone();
     for (h, view) in handles {
         let _ = h.update(cx, |_, w, cx| {
