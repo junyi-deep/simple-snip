@@ -29,7 +29,9 @@ pub use desktop_windows::*;
 #[path = "windows/indicator_caret.rs"]
 mod indicator_caret;
 #[cfg(target_os = "windows")]
-pub use indicator_caret::{IndicatorFocus, WindowsCaretReader, indicator_focus};
+pub use indicator_caret::{
+    IndicatorCaret, IndicatorFocus, IndicatorFocusEvents, WindowsCaretReader, indicator_focus,
+};
 #[cfg(target_os = "macos")]
 pub use macos::*;
 #[cfg(target_os = "windows")]

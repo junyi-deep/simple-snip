@@ -1,11 +1,10 @@
-use crate::InputMode;
+use crate::{IndicatorFocus, InputMode};
 use anyhow::{Result, ensure};
 use snip_core::geometry::{Point, Rect};
 use std::os::windows::ffi::OsStrExt;
 use windows::{
     Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, POINT, WPARAM},
-        Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME},
         Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromPoint},
         System::Registry::*,
         UI::{
@@ -80,12 +79,29 @@ pub fn configure_login_item(enabled: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn input_mode() -> Option<InputMode> {
+fn layout_mode(layout: windows::Win32::UI::Input::KeyboardAndMouse::HKL) -> Option<InputMode> {
+    match layout.0 as usize & 0x03ff {
+        0x04 => InputMode::from_language("zh"),
+        0x09 => InputMode::from_language("en"),
+        _ => None,
+    }
+}
+
+pub fn input_layout(focus: IndicatorFocus) -> Option<InputMode> {
+    unsafe {
+        let thread = GetWindowThreadProcessId(focus.window(), None);
+        (thread != 0)
+            .then(|| layout_mode(GetKeyboardLayout(thread)))
+            .flatten()
+    }
+}
+
+pub fn input_mode(focus: IndicatorFocus) -> Option<InputMode> {
     // The layout belongs to the focused app's thread. Query its IME window
     // with timeouts, since a foreign application can be stalled or elevated.
     unsafe {
-        let foreground = GetForegroundWindow();
-        if foreground.is_invalid() {
+        let foreground = focus.window();
+        if GetForegroundWindow() != foreground {
             return None;
         }
         let thread = GetWindowThreadProcessId(foreground, None);
@@ -93,15 +109,12 @@ pub fn input_mode() -> Option<InputMode> {
             return None;
         }
         let layout = GetKeyboardLayout(thread);
-        let locale = (layout.0 as usize & 0xffff) as u32;
-        let mut language = [0_u16; 16];
-        let len = GetLocaleInfoW(locale, LOCALE_SISO639LANGNAME, Some(&mut language));
-        if len <= 1 {
-            return None;
-        }
-        let mut language = String::from_utf16_lossy(&language[..len as usize - 1]);
-        if language == "zh" && ImmIsIME(layout).as_bool() {
-            let ime = ImmGetDefaultIMEWnd(foreground);
+        let mode = layout_mode(layout)?;
+        if mode.language == "zh" && ImmIsIME(layout).as_bool() {
+            let mut ime = ImmGetDefaultIMEWnd(focus.control());
+            if ime.is_invalid() {
+                ime = ImmGetDefaultIMEWnd(foreground);
+            }
             if !ime.is_invalid() {
                 const GET_CONVERSION_MODE: usize = 1;
                 const GET_OPEN_STATUS: usize = 5;
@@ -122,11 +135,11 @@ pub fn input_mode() -> Option<InputMode> {
                     || query(GET_CONVERSION_MODE)
                         .is_some_and(|mode| mode & IME_CMODE_NATIVE.0 as usize == 0)
                 {
-                    language = "en".into();
+                    return InputMode::from_language("en");
                 }
             }
         }
-        InputMode::from_language(&language)
+        Some(mode)
     }
 }
 

@@ -1125,22 +1125,10 @@ impl Settings {
                                 .text_right()
                                 .child(self.ime.diameter.to_string()),
                         )
-                        .child(crate::ime_indicator::badge(
+                        .child(crate::ime_indicator::dot(
                             parse_color(&color).unwrap_or(0x36a9efff),
-                            self.ime.show_label.then(|| "EN".to_owned()),
                             self.ime.diameter,
                         )),
-                ))
-                .child(row(
-                    "显示语言标签",
-                    "",
-                    Switch::new("ime-label")
-                        .accessibility_label("显示输入法语言标签")
-                        .checked(self.ime.show_label)
-                        .on_click(cx.listener(|v, checked, _, cx| {
-                            v.ime.show_label = *checked;
-                            v.save(cx);
-                        })),
                 ))
                 .child(
                     row(
@@ -2473,7 +2461,7 @@ mod tests {
                         assert!(settings.launch_at_login);
                         settings.show_section(11, cx);
                         settings.launch_at_login = false;
-                        settings.ime.show_label = true;
+                        settings.ime.offset_y = 3;
                         settings.ime.position = snip_core::ime::IndicatorPosition::Pointer;
                         settings.save(cx);
                     });
@@ -2484,7 +2472,7 @@ mod tests {
         let (saved, error) = Config::load(&directory.path().join("config.toml"));
         assert!(error.is_none());
         assert!(!saved.launch_at_login);
-        assert!(saved.ime.show_label);
+        assert_eq!(saved.ime.offset_y, 3);
         assert_eq!(
             saved.ime.position,
             snip_core::ime::IndicatorPosition::Pointer

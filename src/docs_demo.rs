@@ -69,7 +69,6 @@ pub fn run(cx: &mut App) {
                         let config = &mut cx.global_mut::<Runtime>().config.ime;
                         config.enabled = true;
                         config.position = snip_core::ime::IndicatorPosition::Pointer;
-                        config.show_label = true;
                         crate::ime_indicator::sync(cx);
                         let handle = crate::settings::Settings::open_section(11, cx)?;
                         cx.global_mut::<Runtime>().settings = Some(handle);

@@ -26,7 +26,6 @@ pub struct IndicatorConfig {
     pub offset_x: i16,
     pub offset_y: i16,
     pub refresh_hz: Option<u16>,
-    pub show_label: bool,
     #[serde(deserialize_with = "read_colors")]
     pub colors: [String; 2],
 }
@@ -40,7 +39,6 @@ impl Default for IndicatorConfig {
             offset_x: 0,
             offset_y: 0,
             refresh_hz: None,
-            show_label: false,
             colors: DEFAULT_COLORS.map(str::to_owned),
         }
     }
@@ -80,13 +78,13 @@ impl IndicatorConfig {
         Ok(())
     }
 
-    pub fn appearance(&self, language: &str) -> Option<(u32, &'static str)> {
-        let (index, label) = match language {
-            "en" => (0, "EN"),
-            "zh" => (1, "中"),
+    pub fn color(&self, language: &str) -> Option<u32> {
+        let index = match language {
+            "en" => 0,
+            "zh" => 1,
             _ => return None,
         };
-        Some((parse_color(&self.colors[index]).ok()?, label))
+        parse_color(&self.colors[index]).ok()
     }
 
     pub fn anchor(&self, caret: Option<Point>, pointer: Option<Point>) -> Option<(Point, bool)> {
@@ -112,9 +110,7 @@ impl IndicatorConfig {
 
     /// The origin is for the visible badge inside a larger transparent host.
     pub fn origin(&self, anchor: Point, screen: Rect, units: f32, caret: bool) -> Point {
-        let diameter = f32::from(self.diameter);
-        let width = if self.show_label { 58. } else { diameter + 8. } * units;
-        let height = if self.show_label { 32. } else { diameter + 8. } * units;
+        let diameter = f32::from(self.diameter) * units;
         let dx = f32::from(self.offset_x) * units;
         let dy = f32::from(self.offset_y) * units;
         let place = |anchor: f32, gap: f32, offset: f32, start: f32, end: f32, extent: f32| {
@@ -126,15 +122,22 @@ impl IndicatorConfig {
             (origin + offset).clamp(start, (end - extent).max(start))
         };
         let x = if caret {
-            (anchor.x + dx - (4. + diameter / 2.) * units)
-                .clamp(screen.x, (screen.right() - width).max(screen.x))
+            (anchor.x + dx - diameter / 2.)
+                .clamp(screen.x, (screen.right() - diameter).max(screen.x))
         } else {
-            place(anchor.x, 9. * units, dx, screen.x, screen.right(), width)
+            place(
+                anchor.x,
+                13. * units,
+                dx,
+                screen.x,
+                screen.right(),
+                diameter,
+            )
         };
-        let gap = if caret { 0. } else { 9. } * units;
+        let gap = if caret { 4. } else { 13. } * units;
         Point::new(
             x,
-            place(anchor.y, gap, dy, screen.y, screen.bottom(), height),
+            place(anchor.y, gap, dy, screen.y, screen.bottom(), diameter),
         )
     }
 }
@@ -162,9 +165,9 @@ mod tests {
     #[test]
     fn indicator_uses_bilingual_colors_and_pointer_fallback() {
         let mut cfg = IndicatorConfig::default();
-        assert_eq!(cfg.appearance("zh"), Some((0xffc83dff, "中")));
-        assert_eq!(cfg.appearance("en"), Some((0x36a9efff, "EN")));
-        assert_eq!(cfg.appearance("ja"), None);
+        assert_eq!(cfg.color("zh"), Some(0xffc83dff));
+        assert_eq!(cfg.color("en"), Some(0x36a9efff));
+        assert_eq!(cfg.color("ja"), None);
         let cursor = Point::new(8., 33.);
         assert_eq!(cfg.anchor(None, Some(cursor)), Some((cursor, false)));
         let caret = Point::new(48., 80.);
@@ -179,11 +182,11 @@ mod tests {
         let cfg = IndicatorConfig::default();
         assert_eq!(
             cfg.origin(Point::new(-5., 195.), screen, 1., false),
-            Point::new(-27., 173.)
+            Point::new(-23., 177.)
         );
         assert_eq!(
             cfg.origin(Point::new(-999., -499.), screen, 1., false),
-            Point::new(-990., -490.)
+            Point::new(-986., -486.)
         );
     }
 
@@ -197,17 +200,18 @@ mod tests {
         };
         assert_eq!(
             cfg.origin(Point::new(-400., 120.), screen, 2., true),
-            Point::new(-421., 144.)
+            Point::new(-413., 152.)
         );
         assert_eq!(
             cfg.origin(Point::new(-2., 499.), screen, 1., true),
-            Point::new(-13., 487.),
+            Point::new(-8.5, 495.),
         );
     }
 
     #[test]
     fn existing_config_keeps_size_and_defaults_new_settings() {
-        let saved: IndicatorConfig = toml::from_str("diameter = 9").unwrap();
+        let saved: IndicatorConfig = toml::from_str("diameter = 9\nshow_label = true").unwrap();
+        assert!(!toml::to_string(&saved).unwrap().contains("show_label"));
         assert_eq!(
             (
                 saved.diameter,

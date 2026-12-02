@@ -6,8 +6,7 @@ use snip_core::{
 };
 use std::time::{Duration, Instant};
 
-const WIDTH: f32 = 58.;
-const HEIGHT: f32 = 32.;
+const DOT_HOST_SIZE: f32 = 16.;
 const MODE_INTERVAL: Duration = Duration::from_millis(32);
 const ACCESSIBILITY_INTERVAL: Duration = Duration::from_millis(16);
 const MAX_SAMPLE_AGE: Duration = Duration::from_millis(180);
@@ -80,11 +79,28 @@ impl<K: Copy + Eq + Send + 'static, V: Send + 'static> Probe<K, V> {
     }
 }
 
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CaretTarget {
+    focus: snip_platform::IndicatorFocus,
+    revision: u64,
+}
+
 struct Reader {
     #[cfg(target_os = "windows")]
-    caret: Option<Probe<snip_platform::IndicatorFocus, DesktopPoint>>,
+    caret: Option<Probe<CaretTarget, DesktopPoint>>,
     #[cfg(target_os = "windows")]
     mode: Probe<snip_platform::IndicatorFocus, snip_platform::InputMode>,
+    #[cfg(target_os = "windows")]
+    focus_events: snip_platform::IndicatorFocusEvents,
+    #[cfg(target_os = "windows")]
+    last_focus_event: (u64, bool),
+    #[cfg(target_os = "windows")]
+    caret_revision: u64,
+    #[cfg(target_os = "windows")]
+    last_chinese_mode: Option<(Instant, snip_platform::InputMode)>,
+    #[cfg(target_os = "windows")]
+    last_visible_mode: Option<(Instant, snip_platform::InputMode)>,
     #[cfg(target_os = "macos")]
     caret: Option<Probe<i32, DesktopPoint>>,
     #[cfg(target_os = "macos")]
@@ -98,7 +114,17 @@ impl Reader {
         Self {
             caret: None,
             #[cfg(target_os = "windows")]
-            mode: Probe::start("ime-mode", || |_| snip_platform::input_mode()),
+            mode: Probe::start("ime-mode", || snip_platform::input_mode),
+            #[cfg(target_os = "windows")]
+            focus_events: snip_platform::IndicatorFocusEvents::watch(),
+            #[cfg(target_os = "windows")]
+            last_focus_event: (0, false),
+            #[cfg(target_os = "windows")]
+            caret_revision: 0,
+            #[cfg(target_os = "windows")]
+            last_chinese_mode: None,
+            #[cfg(target_os = "windows")]
+            last_visible_mode: None,
             #[cfg(target_os = "macos")]
             mode: snip_platform::InputModeReader::default(),
             #[cfg(target_os = "macos")]
@@ -111,24 +137,72 @@ impl Reader {
         &mut self,
         read_caret: bool,
         interval: Duration,
-    ) -> Option<(&snip_platform::InputMode, Option<DesktopPoint>)> {
-        let (focus, native) = snip_platform::indicator_focus(read_caret)?;
-        let mode = self.mode.sample(focus.window_only(), MODE_INTERVAL)?;
-        let caret = if read_caret {
-            native.or_else(|| {
-                self.caret
+    ) -> Option<(snip_platform::InputMode, Option<DesktopPoint>)> {
+        let focus_event = self.focus_events.snapshot();
+        if self.last_focus_event != focus_event {
+            self.last_focus_event = focus_event;
+            self.caret_revision = self.caret_revision.wrapping_add(1);
+        }
+        let Some((focus, source)) =
+            snip_platform::indicator_focus(read_caret || self.last_chinese_mode.is_some())
+        else {
+            // A foreground window can be briefly absent during native focus handoffs.
+            self.caret_revision = self.caret_revision.wrapping_add(1);
+            return self
+                .last_visible_mode
+                .filter(|(time, _)| time.elapsed() < MODE_INTERVAL * 3)
+                .map(|(_, mode)| (mode, None));
+        };
+        let Some(layout) = snip_platform::input_layout(focus) else {
+            self.last_visible_mode = None;
+            return None;
+        };
+        let mode = if layout.language == "zh" {
+            if let Some(mode) = self.mode.sample(focus, MODE_INTERVAL).copied() {
+                self.last_chinese_mode = Some((Instant::now(), mode));
+                mode
+            } else {
+                self.last_chinese_mode
+                    .filter(|(time, _)| time.elapsed() < MODE_INTERVAL * 3)
+                    .map_or(layout, |(_, mode)| mode)
+            }
+        } else {
+            self.last_chinese_mode = None;
+            layout
+        };
+        self.last_visible_mode = Some((Instant::now(), mode));
+        let caret = if !read_caret {
+            self.caret = None;
+            None
+        } else if focus_event.1 {
+            None
+        } else {
+            match source {
+                snip_platform::IndicatorCaret::Unavailable => {
+                    self.caret_revision = self.caret_revision.wrapping_add(1);
+                    None
+                }
+                snip_platform::IndicatorCaret::Native(position) => {
+                    self.caret_revision = self.caret_revision.wrapping_add(1);
+                    Some(position)
+                }
+                snip_platform::IndicatorCaret::CheckAccessibility(_) => self
+                    .caret
                     .get_or_insert_with(|| {
                         Probe::start("ime-uia", || {
                             let reader = snip_platform::WindowsCaretReader::new();
-                            move |focus| reader.as_ref()?.position(focus)
+                            move |target: CaretTarget| reader.as_ref()?.position(target.focus)
                         })
                     })
-                    .sample(focus, interval.max(ACCESSIBILITY_INTERVAL))
-                    .copied()
-            })
-        } else {
-            self.caret = None;
-            None
+                    .sample(
+                        CaretTarget {
+                            focus,
+                            revision: self.caret_revision,
+                        },
+                        interval.max(ACCESSIBILITY_INTERVAL),
+                    )
+                    .copied(),
+            }
         };
         Some((mode, caret))
     }
@@ -138,7 +212,7 @@ impl Reader {
         &mut self,
         read_caret: bool,
         interval: Duration,
-    ) -> Option<(&snip_platform::InputMode, Option<DesktopPoint>)> {
+    ) -> Option<(snip_platform::InputMode, Option<DesktopPoint>)> {
         let pid = snip_platform::foreground_application_pid();
         if self
             .last_mode
@@ -160,7 +234,7 @@ impl Reader {
             self.caret = None;
             None
         };
-        Some((self.last_mode.as_ref()?.2.as_ref()?, caret))
+        Some((self.last_mode.as_ref()?.2?, caret))
     }
 }
 
@@ -174,7 +248,6 @@ impl Global for Indicator {}
 #[derive(PartialEq)]
 struct Appearance {
     color: u32,
-    label: Option<String>,
     diameter: u8,
 }
 
@@ -227,12 +300,12 @@ pub fn sync(cx: &mut App) {
                     let pointer = (config.position != IndicatorPosition::CaretOnly)
                         .then(|| snip_platform::cursor_position().ok())
                         .flatten();
-                    let sample = (*mode, caret, pointer);
+                    let sample = (mode, caret, pointer);
                     if last_sample == Some(sample) && visible(cx) {
                         return interval.max(Duration::from_millis(16));
                     }
                     last_sample = Some(sample);
-                    present(&config, mode, caret, pointer, cx);
+                    present(&config, &mode, caret, pointer, cx);
                 } else {
                     last_sample = None;
                     hide(cx);
@@ -282,7 +355,7 @@ pub fn stop(cx: &mut App) {
 }
 
 fn open(appearance: Appearance, cx: &mut App) -> anyhow::Result<(AnyWindowHandle, Entity<Badge>)> {
-    let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
+    let bounds = Bounds::centered(None, size(px(DOT_HOST_SIZE), px(DOT_HOST_SIZE)), cx);
     crate::window_pool::open(
         crate::window_pool::Role::ImeIndicator,
         WindowOptions {
@@ -363,13 +436,12 @@ fn present(
         hide(cx);
         return;
     };
-    let Some((color, label)) = config.appearance(mode.language) else {
+    let Some(color) = config.color(mode.language) else {
         hide(cx);
         return;
     };
     let appearance = Appearance {
         color,
-        label: config.show_label.then(|| label.to_owned()),
         diameter: config.diameter,
     };
     let Some((handle, view)) = cx.global::<Indicator>().popup.clone() else {
@@ -444,35 +516,45 @@ fn present(
     });
 }
 
-pub fn badge(color: u32, label: Option<String>, diameter: u8) -> Div {
+pub fn dot(color: u32, diameter: u8) -> Div {
     div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_1()
-        .px_1()
-        .py_1()
+        .size(px(f32::from(diameter)))
+        .flex_shrink_0()
         .rounded_full()
-        .when(label.is_some(), |d| d.bg(rgba(0x182130e8)))
-        .child(
-            div()
-                .size(px(f32::from(diameter)))
-                .flex_shrink_0()
-                .rounded_full()
-                .border_1()
-                .border_color(rgba(0xffffffbb))
-                .bg(rgba(color)),
-        )
-        .when_some(label, |d, label| {
-            d.child(div().text_size(px(11.)).text_color(white()).child(label))
-        })
+        .bg(rgba(color))
 }
 
 impl Render for Badge {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let a = &self.appearance;
-        div()
-            .size_full()
-            .child(badge(a.color, a.label.clone(), a.diameter))
+        div().size_full().child(dot(a.color, a.diameter))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ACCESSIBILITY_INTERVAL, DesktopPoint, Instant, Probe};
+
+    #[test]
+    fn late_caret_from_previous_focus_revision_is_ignored() {
+        let (request, requests) = async_channel::bounded(1);
+        let (responses, response) = async_channel::bounded(1);
+        let mut probe = Probe {
+            request,
+            response,
+            pending: true,
+            requested: Some(((7, 0), Instant::now())),
+            latest: None,
+        };
+        responses
+            .try_send(((7, 0), Instant::now(), Some(DesktopPoint::new(8., 9.))))
+            .unwrap();
+        assert!(probe.sample((7, 1), ACCESSIBILITY_INTERVAL).is_none());
+        assert_eq!(requests.try_recv().unwrap(), (7, 1));
+        let next = DesktopPoint::new(20., 30.);
+        responses
+            .try_send(((7, 1), Instant::now(), Some(next)))
+            .unwrap();
+        assert_eq!(probe.sample((7, 1), ACCESSIBILITY_INTERVAL), Some(&next));
     }
 }

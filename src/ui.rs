@@ -23,6 +23,7 @@ gpui_kit::assets::icon_assets!(
         Frame,
         GalleryVerticalEnd,
         Grid2x2,
+        GripVertical,
         Highlighter,
         Image,
         Info,

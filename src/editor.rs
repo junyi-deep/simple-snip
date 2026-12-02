@@ -200,6 +200,8 @@ pub struct EditorView {
     preferences: snip_core::editor_preferences::EditorPreferences,
     toolbar_rows: [f32; 2],
     toolbar_panel_heights: [f32; 2],
+    toolbar_origin: Option<ImagePoint>,
+    toolbar_drag: Option<(Point<Pixels>, ImagePoint)>,
     transform: ImageTransform,
     host: EditorHost,
     rendered: Arc<RgbaImage>,
@@ -393,6 +395,8 @@ impl EditorView {
             preferences: preferences.clone(),
             toolbar_rows: [0.; 2],
             toolbar_panel_heights: [0.; 2],
+            toolbar_origin: None,
+            toolbar_drag: None,
             size_input,
             _size_subscription: size_subscription,
             capture_context: None,
@@ -1970,7 +1974,59 @@ impl EditorView {
                 .as_ref()
                 .map_or(0., |_| 4. + f32::from(self.ocr_size.height))
     }
-    fn toolbar(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn place_tools(&self, image: Rect, screen: Rect) -> Rect {
+        let mut bounds = snip_core::geometry::place_toolbar(
+            image,
+            screen,
+            self.toolbar_width(),
+            self.toolbar_height(),
+        );
+        if let Some(origin) = self.toolbar_origin {
+            bounds.x = origin.x.clamp(
+                screen.x + 8.,
+                (screen.right() - bounds.width - 8.).max(screen.x + 8.),
+            );
+            bounds.y = origin.y.clamp(
+                screen.y + 6.,
+                (screen.bottom() - bounds.height - 6.).max(screen.y + 6.),
+            );
+        }
+        bounds
+    }
+
+    fn toolbar_cursor(&self, position: Point<Pixels>, window: &Window) -> Point<Pixels> {
+        if matches!(self.host, EditorHost::Pin(_)) {
+            position + window.bounds().origin
+        } else {
+            position
+        }
+    }
+
+    fn toolbar(
+        &mut self,
+        floating: Option<Rect>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let ox = f32::from(self.origin.x);
+        let oy = f32::from(self.origin.y);
+        let placement = floating.unwrap_or_else(|| {
+            self.place_tools(
+                Rect::new(
+                    ox,
+                    oy,
+                    self.view_size.width.into(),
+                    self.view_size.height.into(),
+                ),
+                Rect::new(
+                    0.,
+                    0.,
+                    w.viewport_size().width.into(),
+                    w.viewport_size().height.into(),
+                ),
+            )
+        });
+        let grip_origin = ImagePoint::new(placement.x, placement.y);
         let row_measure = |index: usize| {
             let weak = cx.entity().downgrade();
             move |bounds: Vec<Bounds<Pixels>>, _: &mut Window, cx: &mut App| {
@@ -2030,7 +2086,48 @@ impl EditorView {
             .w_full()
             .justify_start()
             .flex_nowrap()
-            .overflow_x_scroll();
+            .overflow_x_scroll()
+            .child(
+                div()
+                    .id("annotation-toolbar-grip")
+                    .debug_selector(|| "annotation-toolbar-grip".to_string())
+                    .flex_shrink_0()
+                    .cursor(if self.toolbar_drag.is_some() {
+                        CursorStyle::ClosedHand
+                    } else {
+                        CursorStyle::OpenHand
+                    })
+                    .capture_any_mouse_down(cx.listener(move |v, e: &MouseDownEvent, w, cx| {
+                        if e.button == MouseButton::Left {
+                            v.toolbar_drag = Some((v.toolbar_cursor(e.position, w), grip_origin));
+                            cx.notify();
+                        }
+                    }))
+                    .on_key_down(cx.listener(move |v, e: &KeyDownEvent, _, cx| {
+                        let (dx, dy) = match e.keystroke.key.as_str() {
+                            "left" => (-12., 0.),
+                            "right" => (12., 0.),
+                            "up" => (0., -12.),
+                            "down" => (0., 12.),
+                            _ => return,
+                        };
+                        v.toolbar_origin =
+                            Some(ImagePoint::new(grip_origin.x + dx, grip_origin.y + dy));
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .child(
+                        Button::new("move-annotation-toolbar")
+                            .small()
+                            .compact()
+                            .w(px(24.))
+                            .ghost()
+                            .tab_stop(true)
+                            .accessibility_label("移动标注工具栏")
+                            .tooltip("拖动工具栏，或用方向键移动")
+                            .icon(Icon::default().path("icons/grip-vertical.svg")),
+                    ),
+            );
         if let Some((display, rect)) = self.capture_context.clone() {
             strip = strip.child(capture_mode_button(display, rect));
             strip = strip.child(design::divider(cx));
@@ -2227,29 +2324,12 @@ impl EditorView {
                     })),
             );
         }
-        let width = self
-            .toolbar_width()
-            .min((f32::from(w.viewport_size().width) - 16.).max(1.));
+        let width = placement.width;
         let has_options =
             self.ocr.is_none() && (self.tool != Tool::Select || self.selected.is_some());
         let height = self
             .toolbar_height()
             .min((f32::from(w.viewport_size().height) - 16.).max(1.));
-        let image_w = f32::from(self.view_size.width);
-        let image_h = f32::from(self.view_size.height);
-        let ox = f32::from(self.origin.x);
-        let oy = f32::from(self.origin.y);
-        let placement = snip_core::geometry::place_toolbar(
-            Rect::new(ox, oy, image_w, image_h),
-            Rect::new(
-                0.,
-                0.,
-                f32::from(w.viewport_size().width),
-                f32::from(w.viewport_size().height),
-            ),
-            width,
-            height,
-        );
         let global_x = placement.x;
         let global_y = placement.y;
         let mut panel = design::panel(cx)
@@ -2546,34 +2626,57 @@ impl EditorView {
             .when(self.ocr.is_some(), |d| {
                 d.child(self.ocr_panel(result_height, w, cx))
             })
-            .when(self.ocr_resize.is_some(), |d| {
-                let moving = cx.entity().downgrade();
-                let ending = moving.clone();
-                d.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |_, _, window, _| {
-                            let moving = moving.clone();
-                            window.on_mouse_event(move |e: &MouseMoveEvent, phase, w, cx| {
-                                if phase == DispatchPhase::Capture {
-                                    let _ = moving.update(cx, |v, cx| v.resize_ocr(e, w, cx));
-                                }
-                            });
-                            let ending = ending.clone();
-                            window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                                if phase == DispatchPhase::Capture {
-                                    let _ = ending.update(cx, |v, cx| {
-                                        v.ocr_resize = None;
-                                        cx.notify();
-                                    });
-                                }
-                            });
-                        },
+            .when(
+                self.ocr_resize.is_some() || self.toolbar_drag.is_some(),
+                |d| {
+                    let moving = cx.entity().downgrade();
+                    let ending = moving.clone();
+                    d.child(
+                        canvas(
+                            |_, _, _| (),
+                            move |_, _, window, _| {
+                                let moving = moving.clone();
+                                window.on_mouse_event(move |e: &MouseMoveEvent, phase, w, cx| {
+                                    if phase == DispatchPhase::Capture {
+                                        let _ = moving.update(cx, |v, cx| {
+                                            if let Some((start, origin)) = v.toolbar_drag {
+                                                if e.dragging() {
+                                                    let delta =
+                                                        v.toolbar_cursor(e.position, w) - start;
+                                                    v.toolbar_origin = Some(ImagePoint::new(
+                                                        origin.x + f32::from(delta.x),
+                                                        origin.y + f32::from(delta.y),
+                                                    ));
+                                                    cx.stop_propagation();
+                                                } else {
+                                                    v.toolbar_drag = None;
+                                                }
+                                                cx.notify();
+                                            } else {
+                                                v.resize_ocr(e, w, cx);
+                                            }
+                                        });
+                                    }
+                                });
+                                let ending = ending.clone();
+                                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                                    if phase == DispatchPhase::Capture {
+                                        let _ = ending.update(cx, |v, cx| {
+                                            if v.toolbar_drag.take().is_some() {
+                                                cx.stop_propagation();
+                                            }
+                                            v.ocr_resize = None;
+                                            cx.notify();
+                                        });
+                                    }
+                                });
+                            },
+                        )
+                        .absolute()
+                        .size_0(),
                     )
-                    .absolute()
-                    .size_0(),
-                )
-            })
+                },
+            )
             .children(toast)
     }
     fn ocr_panel(
@@ -2979,7 +3082,7 @@ impl Render for EditorView {
         .inset_0()
         .size_full();
         let toolbar = if matches!(self.host, EditorHost::Capture) {
-            Some(self.toolbar(w, cx))
+            Some(self.toolbar(None, w, cx))
         } else {
             None
         };
@@ -3487,12 +3590,7 @@ impl Render for FloatingToolbar {
             return div().size_full();
         };
         let height = editor.read(cx).host_height(cx);
-        let panel_bounds = snip_core::geometry::place_toolbar(
-            self.anchor,
-            self.screen,
-            editor.read(cx).toolbar_width(),
-            editor.read(cx).toolbar_height(),
-        );
+        let panel_bounds = editor.read(cx).place_tools(self.anchor, self.screen);
         // Grow the transparent host around the controls without moving the
         // controls themselves. The popover can then flip above its trigger.
         let mut bounds = panel_bounds;
@@ -3531,7 +3629,7 @@ impl Render for FloatingToolbar {
                 }
             }
         }
-        let tools = editor.update(cx, |editor, cx| editor.toolbar(w, cx));
+        let tools = editor.update(cx, |editor, cx| editor.toolbar(Some(panel_bounds), w, cx));
         div()
             .size_full()
             .relative()
@@ -3612,12 +3710,7 @@ pub fn open_toolbar(
         f32::from(screen.size.width),
         f32::from(screen.size.height),
     );
-    let bounds = snip_core::geometry::place_toolbar(
-        anchor,
-        screen,
-        editor.read(cx).toolbar_width(),
-        editor.read(cx).toolbar_height(),
-    );
+    let bounds = view.place_tools(anchor, screen);
     if let Some((handle, view)) = cx.global::<app::Runtime>().annotation_toolbar.clone() {
         if let Some(previous) = view.read(cx).editor.as_ref()
             && let EditorHost::Pin(id) = previous.read(cx).host
@@ -4359,6 +4452,105 @@ mod tests {
                 Some("fi")
             );
             assert!(editor.read(cx).has_ocr_result());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn dragging_the_capture_toolbar_moves_the_panel_without_drawing(cx: &mut TestAppContext) {
+        use gpui_kit::{MouseButton, VisualTestContext};
+        let (window, editor) = editor(cx);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.update(|w, cx| {
+            editor.update(cx, |v, cx| {
+                v.host = EditorHost::Capture;
+                v.tool = super::Tool::Rectangle;
+                cx.notify();
+            });
+            let _ = w.draw(cx);
+        });
+        cx.run_until_parked();
+        visual.update(|w, cx| {
+            let _ = w.draw(cx);
+        });
+        let before = visual.debug_bounds("annotation-tools-panel").unwrap();
+        let grip = visual
+            .debug_bounds("annotation-toolbar-grip")
+            .unwrap()
+            .center();
+        let end = grip - point(px(40.), px(48.));
+        visual.simulate_mouse_down(grip, MouseButton::Left, Default::default());
+        visual.update(|w, cx| {
+            let _ = w.draw(cx);
+        });
+        visual.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+        visual.simulate_mouse_up(end, MouseButton::Left, Default::default());
+        visual.update(|w, cx| {
+            let _ = w.draw(cx);
+        });
+        let after = visual.debug_bounds("annotation-tools-panel").unwrap();
+        assert_eq!(after.origin.y, before.origin.y - px(48.));
+        cx.update(|cx| {
+            let v = editor.read(cx);
+            assert!(v.doc.objects.is_empty() && v.draft.is_none());
+            assert!(v.toolbar_drag.is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn dragging_pin_toolbar_changes_its_placement_on_the_editors_display(cx: &mut TestAppContext) {
+        use gpui_kit::{MouseButton, VisualTestContext};
+        let (_, editor) = editor(cx);
+        let screen = super::Rect::new(-1440., 0., 1440., 900.);
+        let anchor = super::Rect::new(-1000., 380., 750., 180.);
+        let (window, toolbar) = cx.update(|cx| {
+            let placement = editor.read(cx).place_tools(anchor, screen);
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(super::annotation_window_bounds(placement)),
+                    ..Default::default()
+                },
+                cx,
+                |_, cx| {
+                    cx.new(|cx| super::FloatingToolbar {
+                        focus: cx.focus_handle(),
+                        subscription: Some(cx.observe(&editor, |_, _, cx| cx.notify())),
+                        editor: Some(editor.clone()),
+                        anchor,
+                        screen,
+                        last: placement,
+                    })
+                },
+            )
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.update(|w, cx| {
+            let _ = w.draw(cx);
+        });
+        cx.run_until_parked();
+        visual.update(|w, cx| {
+            let _ = w.draw(cx);
+        });
+        let before = cx.update(|cx| toolbar.read(cx).last);
+        let start = visual
+            .debug_bounds("annotation-toolbar-grip")
+            .unwrap()
+            .center();
+        let end = start + point(px(-45.), px(-35.));
+        visual.simulate_mouse_down(start, MouseButton::Left, Default::default());
+        visual.update(|w, cx| {
+            let _ = w.draw(cx);
+        });
+        visual.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+        visual.simulate_mouse_up(end, MouseButton::Left, Default::default());
+        visual.update(|w, cx| {
+            let _ = w.draw(cx);
+        });
+        cx.update(|cx| {
+            let after = toolbar.read(cx).last;
+            assert_eq!((after.x, after.y), (before.x - 45., before.y - 35.));
+            assert_eq!(after.intersect(screen), after);
+            assert!(editor.read(cx).toolbar_drag.is_none());
         });
     }
 
