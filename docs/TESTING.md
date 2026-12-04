@@ -6,6 +6,10 @@
 
 macOS ARM64 工作区 167 项 Rust 测试通过，4 项需交互环境的用例默认跳过。格式、编译、Clippy、Release 构建、临时签名和 DMG 校验通过。本机已替换为修复版，系统日志记录新版首次启动时辅助功能预检被拒绝。按用户要求，本次跳过重新授权后的安装版桌面复测。
 
+v0.0.35 的 Windows AMD64 原生 CI 通过 166 项 Rust 测试，3 项交互用例默认跳过。macOS ARM64 首次因 GIF 重复帧测试的实测延时低于断言区间而失败，同一提交重试后 167 项通过，4 项交互用例默认跳过。两个平台均通过格式、编译、Clippy、Release 构建和打包。 [标签流水线](https://github.com/junyi-deep/simple-snip/actions/runs/47237733322)
+
+公开发行的三个制品均已下载，SHA-256 与发布清单及 GitHub 资产摘要一致。两个 ZIP 的完整性、Windows AMD64 GUI、macOS ARM64 及双版本号通过校验。macOS ZIP 与 DMG 内的主程序和 Info.plist 完全相同，临时签名和 DMG 校验通过。macOS 发行包未公证。 [公开发行版](https://github.com/junyi-deep/simple-snip/releases/tag/v0.0.35)
+
 ## 2026-12-03 · macOS 清风输入法和浏览器文本光标
 
 本机清风 0.135.0 的只读菜单回报英文时，系统仍报告 `to.feng.inputmethod.WindInput.mode` 和 `zh-Hans`，旧版浮窗实拍为中文黄色。原生源码使用清风的精简系统输入菜单查询，仅解释「英文」项是否勾选。回归覆盖同一连接的中英文应答、未知协议项回退及普通输入源隔离。 [清风对接源码](https://github.com/huanfeng/WindInput/tree/v0.135.0/wind_macos)
