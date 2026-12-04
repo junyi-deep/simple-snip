@@ -140,6 +140,34 @@ impl IndicatorConfig {
             place(anchor.y, gap, dy, screen.y, screen.bottom(), diameter),
         )
     }
+
+    /// Use the full insertion line when the platform exposes its top and bottom.
+    pub fn origin_for_caret(&self, bottom: Point, top: f32, screen: Rect, units: f32) -> Point {
+        let diameter = f32::from(self.diameter) * units;
+        let max_x = (screen.right() - diameter).max(screen.x);
+        let max_y = (screen.bottom() - diameter).max(screen.y);
+        let x =
+            (bottom.x + f32::from(self.offset_x) * units - diameter / 2.).clamp(screen.x, max_x);
+        let offset = f32::from(self.offset_y) * units;
+        let min_below = (bottom.y + units).max(screen.y);
+        if min_below <= max_y {
+            return Point::new(x, (bottom.y + 4. * units + offset).clamp(min_below, max_y));
+        }
+        let max_above = (top - units - diameter).min(max_y);
+        if max_above >= screen.y {
+            return Point::new(
+                x,
+                (top - 4. * units - diameter + offset).clamp(screen.y, max_above),
+            );
+        }
+        let right = bottom.x + 4. * units;
+        let side = if right <= max_x {
+            right
+        } else {
+            bottom.x - 4. * units - diameter
+        };
+        Point::new(side.clamp(screen.x, max_x), bottom.y.clamp(screen.y, max_y))
+    }
 }
 
 pub fn parse_color(value: &str) -> Result<u32> {
@@ -206,6 +234,25 @@ mod tests {
             cfg.origin(Point::new(-2., 499.), screen, 1., true),
             Point::new(-8.5, 495.),
         );
+    }
+
+    #[test]
+    fn full_caret_line_stays_clear_with_offsets_and_at_the_display_edge() {
+        let screen = Rect::new(0., 0., 1440., 900.);
+        let mut cfg = IndicatorConfig::default();
+        assert_eq!(
+            cfg.origin_for_caret(Point::new(195., 328.), 272., screen, 1.),
+            Point::new(192.5, 332.)
+        );
+        cfg.offset_y = -20;
+        assert_eq!(
+            cfg.origin_for_caret(Point::new(195., 328.), 272., screen, 1.)
+                .y,
+            329.
+        );
+        cfg.offset_y = 20;
+        let above = cfg.origin_for_caret(Point::new(195., 898.), 842., screen, 1.);
+        assert!(above.y + f32::from(cfg.diameter) < 842.);
     }
 
     #[test]

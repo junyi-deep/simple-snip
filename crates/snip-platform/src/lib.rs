@@ -15,9 +15,17 @@ pub use desktop_macos::*;
 #[path = "macos/input_indicator.rs"]
 mod input_indicator_macos;
 #[cfg(target_os = "macos")]
-pub use input_indicator_macos::{InputModeReader, caret_position, foreground_application_pid};
+pub use input_indicator_macos::{
+    InputModeReader, MacCaretPosition, MacCaretReader, MacInputMode, foreground_application_pid,
+    indicator_display_at,
+};
+#[cfg(target_os = "macos")]
+#[path = "macos/wind_input.rs"]
+mod wind_input;
 #[cfg(target_os = "macos")]
 pub use macos_hotkeys::NativeHotkeyManager;
+#[cfg(target_os = "macos")]
+pub use wind_input::WindInputModeReader;
 #[cfg(target_os = "windows")]
 #[path = "windows/desktop.rs"]
 mod desktop_windows;

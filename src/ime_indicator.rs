@@ -1,7 +1,7 @@
 use crate::app::{self, Runtime};
 use gpui_kit::{prelude::*, *};
 use snip_core::{
-    geometry::{Point as DesktopPoint, Rect},
+    geometry::Point as DesktopPoint,
     ime::{IndicatorConfig, IndicatorPosition},
 };
 use std::time::{Duration, Instant};
@@ -13,6 +13,11 @@ const MAX_SAMPLE_AGE: Duration = Duration::from_millis(180);
 const IDLE_PROBE_INTERVAL: Duration = Duration::from_millis(48);
 #[cfg(target_os = "windows")]
 const TASKBAR_RESTACK_INTERVAL: Duration = Duration::from_millis(150);
+
+#[cfg(target_os = "macos")]
+type CaretPosition = snip_platform::MacCaretPosition;
+#[cfg(target_os = "windows")]
+type CaretPosition = DesktopPoint;
 
 // Foreign applications can block native accessibility or IME queries. Keep a
 // single request in flight and let the desktop frame loop continue independently.
@@ -36,8 +41,8 @@ impl<K: Copy + Eq + Send + 'static, V: Send + 'static> Probe<K, V> {
             .spawn(move || {
                 let mut query = init();
                 while let Ok(key) = requests.recv_blocking() {
-                    let started = Instant::now();
-                    if responses.try_send((key, started, query(key))).is_err() {
+                    let result = query(key);
+                    if responses.try_send((key, Instant::now(), result)).is_err() {
                         break;
                     }
                 }
@@ -110,11 +115,13 @@ struct Reader {
     #[cfg(target_os = "windows")]
     last_visible_mode: Option<snip_platform::InputMode>,
     #[cfg(target_os = "macos")]
-    caret: Option<Probe<i32, DesktopPoint>>,
+    caret: Option<Probe<Option<i32>, CaretPosition>>,
     #[cfg(target_os = "macos")]
     mode: snip_platform::InputModeReader,
     #[cfg(target_os = "macos")]
-    last_mode: Option<(Option<i32>, Instant, Option<snip_platform::InputMode>)>,
+    last_mode: Option<(Option<i32>, Instant, Option<snip_platform::MacInputMode>)>,
+    #[cfg(target_os = "macos")]
+    wind_mode: Option<Probe<Option<i32>, snip_platform::InputMode>>,
 }
 
 impl Reader {
@@ -139,6 +146,8 @@ impl Reader {
             mode: snip_platform::InputModeReader::default(),
             #[cfg(target_os = "macos")]
             last_mode: None,
+            #[cfg(target_os = "macos")]
+            wind_mode: None,
         }
     }
 
@@ -147,7 +156,7 @@ impl Reader {
         &mut self,
         read_caret: bool,
         interval: Duration,
-    ) -> Option<(snip_platform::InputMode, Option<DesktopPoint>)> {
+    ) -> Option<(snip_platform::InputMode, Option<CaretPosition>)> {
         let focus_event = self.focus_events.snapshot();
         if self.last_focus_event != focus_event {
             self.last_focus_event = focus_event;
@@ -224,7 +233,7 @@ impl Reader {
         &mut self,
         read_caret: bool,
         interval: Duration,
-    ) -> Option<(snip_platform::InputMode, Option<DesktopPoint>)> {
+    ) -> Option<(snip_platform::InputMode, Option<CaretPosition>)> {
         let pid = snip_platform::foreground_application_pid();
         if self
             .last_mode
@@ -234,19 +243,34 @@ impl Reader {
             self.last_mode = Some((pid, Instant::now(), self.mode.sample(pid)));
         }
         let caret = if read_caret {
-            pid.and_then(|pid| {
-                self.caret
-                    .get_or_insert_with(|| {
-                        Probe::start("ime-ax", || |pid| snip_platform::caret_position(Some(pid)))
+            self.caret
+                .get_or_insert_with(|| {
+                    Probe::start("ime-ax", || {
+                        let mut reader = snip_platform::MacCaretReader::default();
+                        move |pid| reader.position(pid)
                     })
-                    .sample(pid, interval.max(ACCESSIBILITY_INTERVAL))
-                    .copied()
-            })
+                })
+                .sample(pid, interval.max(ACCESSIBILITY_INTERVAL))
+                .copied()
         } else {
             self.caret = None;
             None
         };
-        Some((self.last_mode.as_ref()?.2?, caret))
+        let input = self.last_mode.as_ref()?.2?;
+        let wind_mode = if input.wind_input {
+            self.wind_mode
+                .get_or_insert_with(|| {
+                    Probe::start("ime-wind", || {
+                        let mut reader = snip_platform::WindInputModeReader::default();
+                        move |_| reader.sample()
+                    })
+                })
+                .sample(pid, Duration::from_millis(120))
+                .copied()
+        } else {
+            None
+        };
+        Some((input.resolve(wind_mode), caret))
     }
 }
 
@@ -424,32 +448,10 @@ fn open(appearance: Appearance, cx: &mut App) -> anyhow::Result<(AnyWindowHandle
     )
 }
 
-fn display_at(point: DesktopPoint, _cx: &App) -> Option<Rect> {
-    #[cfg(target_os = "windows")]
-    {
-        snip_platform::indicator_display_at(point)
-    }
-    #[cfg(target_os = "macos")]
-    {
-        _cx.displays()
-            .into_iter()
-            .map(|display| {
-                let b = display.bounds();
-                Rect::new(
-                    b.origin.x.into(),
-                    b.origin.y.into(),
-                    b.size.width.into(),
-                    b.size.height.into(),
-                )
-            })
-            .find(|screen| screen.contains(point))
-    }
-}
-
 fn present(
     config: &IndicatorConfig,
     mode: &snip_platform::InputMode,
-    caret: Option<DesktopPoint>,
+    caret: Option<CaretPosition>,
     pointer: Option<DesktopPoint>,
     cx: &mut App,
 ) {
@@ -457,7 +459,15 @@ fn present(
     let over_taskbar = pointer.is_some_and(snip_platform::indicator_on_taskbar);
     #[cfg(target_os = "windows")]
     let caret = if over_taskbar { None } else { caret };
-    let caret_display = caret.and_then(|point| display_at(point, cx));
+    #[cfg(target_os = "windows")]
+    let caret_display = caret.and_then(snip_platform::indicator_display_at);
+    #[cfg(target_os = "macos")]
+    let caret_display =
+        caret.and_then(|position| snip_platform::indicator_display_at(position.display_point()));
+    #[cfg(target_os = "macos")]
+    let caret_line = caret;
+    #[cfg(target_os = "macos")]
+    let caret = caret.map(|position| position.bottom);
     let caret = caret.filter(|_| caret_display.is_some());
     let Some((anchor, follows_caret)) = config.anchor(caret, pointer) else {
         hide(cx);
@@ -466,7 +476,7 @@ fn present(
     let screen = if follows_caret {
         caret_display
     } else {
-        display_at(anchor, cx)
+        snip_platform::indicator_display_at(anchor)
     };
     let Some(screen) = screen else {
         hide(cx);
@@ -500,6 +510,12 @@ fn present(
             1.
         };
         let origin = config.origin(anchor, screen, units, follows_caret);
+        #[cfg(target_os = "macos")]
+        let origin = if follows_caret && let Some(line) = caret_line {
+            config.origin_for_caret(anchor, line.top, screen, units)
+        } else {
+            origin
+        };
         let (show, move_window) = view.update(cx, |v, cx| {
             let show = !v.visible;
             let move_window = v.origin != Some(origin);
@@ -611,5 +627,19 @@ mod tests {
             .try_send(((7, 1), Instant::now(), Some(next)))
             .unwrap();
         assert_eq!(probe.sample((7, 1), ACCESSIBILITY_INTERVAL), Some(&next));
+    }
+
+    #[test]
+    fn slow_accessibility_reply_is_fresh_when_its_position_arrives() {
+        let probe = Probe::start("test-ime-ax", || {
+            |()| {
+                std::thread::sleep(super::MAX_SAMPLE_AGE + std::time::Duration::from_millis(20));
+                Some(DesktopPoint::new(32., 48.))
+            }
+        });
+        probe.request.send_blocking(()).unwrap();
+        let (_, timestamp, position) = probe.response.recv_blocking().unwrap();
+        assert_eq!(position, Some(DesktopPoint::new(32., 48.)));
+        assert!(timestamp.elapsed() < super::MAX_SAMPLE_AGE);
     }
 }
