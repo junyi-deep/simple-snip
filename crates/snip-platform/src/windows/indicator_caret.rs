@@ -17,6 +17,7 @@ use windows::{
         },
         UI::{
             Accessibility::*,
+            Controls::{STATE_SYSTEM_INVISIBLE, STATE_SYSTEM_OFFSCREEN, STATE_SYSTEM_UNAVAILABLE},
             Input::KeyboardAndMouse::{GetAsyncKeyState, IsWindowEnabled, VK_LBUTTON, VK_RBUTTON},
             WindowsAndMessaging::*,
         },
@@ -127,12 +128,29 @@ pub fn indicator_focus(read_caret: bool) -> Option<(IndicatorFocus, IndicatorCar
             return Some((focus, IndicatorCaret::Unavailable));
         }
         focus.control = info.hwndFocus.0 as isize;
-        if info.hwndFocus.is_invalid()
-            || !IsWindowVisible(info.hwndFocus).as_bool()
-            || !IsWindowEnabled(info.hwndFocus).as_bool()
-            || info.flags.0 & (GUI_INMENUMODE | GUI_INMOVESIZE | GUI_POPUPMENUMODE).0 != 0
-        {
+        if info.flags.0 & (GUI_INMENUMODE | GUI_INMOVESIZE | GUI_POPUPMENUMODE).0 != 0 {
             return Some((focus, IndicatorCaret::Unavailable));
+        }
+        if info.hwndFocus.is_invalid() {
+            return Some((focus, IndicatorCaret::CheckAccessibility(None)));
+        }
+        if !IsWindowEnabled(info.hwndFocus).as_bool() {
+            return Some((focus, IndicatorCaret::Unavailable));
+        }
+        let mut class_name = [0; 64];
+        let len = GetClassNameW(info.hwndFocus, &mut class_name) as usize;
+        let class = &class_name[..len];
+        if !IsWindowVisible(info.hwndFocus).as_bool() {
+            // WinUI routes keyboard input through a hidden InputSite window.
+            // The actual TextBox is visible and focused in the UIA tree.
+            let source = if class == windows::core::w!("InputSiteWindowClass").as_wide()
+                && IsChild(window, info.hwndFocus).as_bool()
+            {
+                IndicatorCaret::CheckAccessibility(None)
+            } else {
+                IndicatorCaret::Unavailable
+            };
+            return Some((focus, source));
         }
         let caret = info.rcCaret;
         let mut point = POINT {
@@ -148,9 +166,7 @@ pub fn indicator_focus(read_caret: bool) -> Option<(IndicatorFocus, IndicatorCar
             && contains_caret(client, Point::new(point.x as f32, point.y as f32))
             && ClientToScreen(info.hwndCaret, &mut point).as_bool())
         .then(|| Point::new(point.x as f32, point.y as f32));
-        let mut class = [0; 64];
-        let len = GetClassNameW(info.hwndFocus, &mut class) as usize;
-        let caret = native_editable(&class[..len], GetWindowLongPtrW(info.hwndFocus, GWL_STYLE));
+        let caret = native_editable(class, GetWindowLongPtrW(info.hwndFocus, GWL_STYLE));
         let source = match (caret, position) {
             (Some(false), _) => IndicatorCaret::Unavailable,
             (Some(true), Some(position)) => IndicatorCaret::Native(position),
@@ -227,7 +243,49 @@ impl WindowsCaretReader {
             return None;
         };
         // SAFETY: UI Automation interfaces stay on the worker that created them.
-        let point = unsafe { self.focused_position(focus, native)? };
+        let point = unsafe {
+            let focused = self.automation.GetFocusedElement().ok();
+            focused
+                .as_ref()
+                .and_then(|element| self.focused_position(element, focus, native))
+                .or_else(|| {
+                    let root = if let Some(element) = focused {
+                        let kind = element.CurrentControlType().ok()?;
+                        if ![
+                            UIA_PaneControlTypeId,
+                            UIA_CustomControlTypeId,
+                            UIA_ComboBoxControlTypeId,
+                        ]
+                        .contains(&kind)
+                        {
+                            return None;
+                        }
+                        element
+                    } else {
+                        self.automation.ElementFromHandle(focus.control()).ok()?
+                    };
+                    let keyboard_focus = self
+                        .automation
+                        .CreatePropertyCondition(
+                            UIA_HasKeyboardFocusPropertyId,
+                            &VARIANT::from(true),
+                        )
+                        .ok()?;
+                    let edit = self
+                        .automation
+                        .CreatePropertyCondition(
+                            UIA_ControlTypePropertyId,
+                            &VARIANT::from(UIA_EditControlTypeId.0),
+                        )
+                        .ok()?;
+                    let focused_edit = self
+                        .automation
+                        .CreateAndCondition(&keyboard_focus, &edit)
+                        .ok()?;
+                    let element = root.FindFirst(TreeScope_Subtree, &focused_edit).ok()?;
+                    self.focused_position(&element, focus, native)
+                })?
+        };
         let (current, source) = indicator_focus(true)?;
         (current == focus
             && matches!(source, IndicatorCaret::CheckAccessibility(_))
@@ -237,23 +295,21 @@ impl WindowsCaretReader {
 
     unsafe fn focused_position(
         &self,
+        element: &IUIAutomationElement,
         focus: IndicatorFocus,
         native: Option<Point>,
     ) -> Option<Point> {
         unsafe {
-            let element = self.automation.GetFocusedElement().ok()?;
-            if !element.CurrentHasKeyboardFocus().ok()?.as_bool()
-                || element
-                    .CurrentIsEnabled()
-                    .is_ok_and(|enabled| !enabled.as_bool())
+            if element
+                .CurrentIsEnabled()
+                .is_ok_and(|enabled| !enabled.as_bool())
                 || element.CurrentIsOffscreen().unwrap_or_default().as_bool()
                 || element.CurrentNativeWindowHandle().is_ok_and(|hwnd| {
                     let control = focus.control();
                     !hwnd.is_invalid()
-                        && (GetAncestor(hwnd, GA_ROOT) != focus.window()
-                            || (hwnd != control
-                                && !IsChild(control, hwnd).as_bool()
-                                && !IsChild(hwnd, control).as_bool()))
+                        && hwnd != control
+                        && !IsChild(control, hwnd).as_bool()
+                        && !IsChild(hwnd, control).as_bool()
                 })
             {
                 return None;
@@ -269,9 +325,21 @@ impl WindowsCaretReader {
                 .as_ref()
                 .and_then(|value| value.CurrentIsReadOnly().ok())
                 .map(|readonly| readonly.as_bool());
+            let has_focus = element
+                .CurrentHasKeyboardFocus()
+                .is_ok_and(|state| state.as_bool());
+            let legacy = (value_read_only.is_none() || !has_focus)
+                .then(|| legacy_editability(element))
+                .flatten();
+            if !has_focus && legacy != Some(false) {
+                return None;
+            }
+            let value_read_only = value_read_only.or(legacy);
             // A writable ValuePattern alone can describe a selector, such
             // as a non-editable combo box. Allow that fallback only for Edit.
-            if value_read_only == Some(true) || (kind != UIA_EditControlTypeId && text.is_none()) {
+            if value_read_only == Some(true)
+                || (kind != UIA_EditControlTypeId && text.is_none() && legacy.is_none())
+            {
                 return None;
             }
             let active = element
@@ -283,9 +351,8 @@ impl WindowsCaretReader {
                     Some((active.as_bool(), caret))
                 });
             let caret = match active {
-                Some((false, _)) => return None,
                 Some((true, caret)) => Some(caret),
-                None => text.as_ref().and_then(|text| {
+                _ => text.as_ref().and_then(|text| {
                     let selection = text.GetSelection().ok()?;
                     if selection.Length().ok()? != 1 {
                         return None;
@@ -306,13 +373,30 @@ impl WindowsCaretReader {
             }
             let bounds = element.CurrentBoundingRectangle().ok()?;
             let inside = |point: &Point| contains_caret(bounds, *point);
-            if let Some(point) = caret
-                .as_ref()
-                .and_then(|range| self.range_position(range))
-                .filter(inside)
-                .or_else(|| native.filter(inside))
-                .or_else(|| msaa_position(focus).filter(inside))
-            {
+            // Chromium Views can return a rectangle at the left edge for a
+            // collapsed omnibox selection anywhere in the text. OBJID_CARET
+            // follows the active endpoint, including when text is selected.
+            let omnibox = kind == UIA_EditControlTypeId
+                && element
+                    .CurrentClassName()
+                    .is_ok_and(|class| class == "OmniboxViewViews");
+            let native_position = || {
+                native
+                    .filter(inside)
+                    .or_else(|| msaa_position(focus).filter(inside))
+            };
+            let text_position = || {
+                caret
+                    .as_ref()
+                    .and_then(|range| self.range_position(range, !omnibox))
+                    .filter(inside)
+            };
+            let position = if omnibox {
+                native_position().or_else(text_position)
+            } else {
+                text_position().or_else(native_position)
+            };
+            if let Some(point) = position {
                 return Some(point);
             }
             if kind != UIA_EditControlTypeId && kind != UIA_DocumentControlTypeId
@@ -331,41 +415,75 @@ impl WindowsCaretReader {
         }
     }
 
-    fn range_position(&self, caret: &IUIAutomationTextRange) -> Option<Point> {
+    fn range_position(
+        &self,
+        caret: &IUIAutomationTextRange,
+        use_caret_rect: bool,
+    ) -> Option<Point> {
         unsafe {
-            if let Some(rect) = self.range_rect(caret) {
-                return Some(anchor(rect, false));
-            }
-            // Providers can return no rectangle for a zero-length range. Use
-            // the leading edge of the next glyph or trailing edge of the last.
-            let next = caret.Clone().ok()?;
-            if next
-                .MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, 1)
-                .is_ok_and(|moved| moved > 0)
-                && let Some(rect) = self.range_rect(&next)
+            if use_caret_rect
+                && let Some(rect) = self
+                    .range_rect(caret)
+                    .filter(|rect| plausible_text_rect(*rect, true))
             {
                 return Some(anchor(rect, false));
             }
-            let previous = caret.Clone().ok()?;
-            if previous
-                .MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -1)
-                .is_ok_and(|moved| moved < 0)
-                && let Some(rect) = self.range_rect(&previous)
-            {
-                return Some(anchor(rect, true));
+            let end_of_line = caret
+                .GetAttributeValue(UIA_CaretPositionAttributeId)
+                .ok()
+                .and_then(|position| i32::try_from(&position).ok())
+                == Some(CaretPosition_EndOfLine.0);
+            for previous in [end_of_line, !end_of_line] {
+                let (moving, fixed, step) = if previous {
+                    (
+                        TextPatternRangeEndpoint_Start,
+                        TextPatternRangeEndpoint_End,
+                        -1,
+                    )
+                } else {
+                    (
+                        TextPatternRangeEndpoint_End,
+                        TextPatternRangeEndpoint_Start,
+                        1,
+                    )
+                };
+                if let Ok(neighbor) = caret.Clone()
+                    && neighbor
+                        .MoveEndpointByUnit(moving, TextUnit_Character, step)
+                        .is_ok_and(|moved| moved == step)
+                    && neighbor
+                        .CompareEndpoints(fixed, caret, TextPatternRangeEndpoint_Start)
+                        .ok()
+                        == Some(0)
+                    && let Some(rect) = self
+                        .range_rect(&neighbor)
+                        .filter(|rect| plausible_text_rect(*rect, false))
+                {
+                    return Some(anchor(rect, previous));
+                }
             }
-            // Chromium providers sometimes only produce bounds after expanding the range.
+            // Some providers normalize to a word or line. Accept only an
+            // expanded range with an edge at the insertion point.
             let expanded = caret.Clone().ok()?;
             expanded.ExpandToEnclosingUnit(TextUnit_Character).ok()?;
-            let at_end = expanded
+            let start = expanded
+                .CompareEndpoints(
+                    TextPatternRangeEndpoint_Start,
+                    caret,
+                    TextPatternRangeEndpoint_Start,
+                )
+                .ok()?;
+            let end = expanded
                 .CompareEndpoints(
                     TextPatternRangeEndpoint_End,
                     caret,
                     TextPatternRangeEndpoint_Start,
                 )
-                .ok()?
-                <= 0;
-            self.range_rect(&expanded).map(|rect| anchor(rect, at_end))
+                .ok()?;
+            let trailing = expanded_caret_edge(start, end)?;
+            self.range_rect(&expanded)
+                .filter(|rect| plausible_text_rect(*rect, false))
+                .map(|rect| anchor(rect, trailing))
         }
     }
 
@@ -387,6 +505,46 @@ impl WindowsCaretReader {
             let rect = *rects.0.as_ref()?;
             (rect.bottom > rect.top && rect.right >= rect.left).then_some(rect)
         }
+    }
+}
+
+fn expanded_caret_edge(start: i32, end: i32) -> Option<bool> {
+    match (start, end) {
+        (0, end) if end > 0 => Some(false),
+        (start, 0) if start < 0 => Some(true),
+        _ => None,
+    }
+}
+
+fn plausible_text_rect(rect: RECT, collapsed: bool) -> bool {
+    let width = rect.right.saturating_sub(rect.left);
+    let height = rect.bottom.saturating_sub(rect.top);
+    height > 0
+        && width >= 0
+        && if collapsed {
+            width <= (height / 4).max(3)
+        } else {
+            width > 0 && width <= height.saturating_mul(2)
+        }
+}
+
+fn legacy_editability(element: &IUIAutomationElement) -> Option<bool> {
+    unsafe {
+        let legacy = element
+            .GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(
+                UIA_LegacyIAccessiblePatternId,
+            )
+            .ok()?;
+        let state = legacy.CurrentState().ok()?;
+        if legacy.CurrentRole().ok()? != ROLE_SYSTEM_TEXT
+            || state & STATE_SYSTEM_FOCUSED == 0
+            || state
+                & (STATE_SYSTEM_UNAVAILABLE.0 | STATE_SYSTEM_INVISIBLE.0 | STATE_SYSTEM_OFFSCREEN.0)
+                != 0
+        {
+            return None;
+        }
+        Some(state & STATE_SYSTEM_READONLY != 0)
     }
 }
 
@@ -514,7 +672,8 @@ impl Drop for TaskRects {
 #[cfg(test)]
 mod tests {
     use super::{
-        ES_READONLY, RECT, WindowsCaretReader, allows_text_anchor, contains_caret, native_editable,
+        ES_READONLY, RECT, WindowsCaretReader, allows_text_anchor, anchor, contains_caret,
+        expanded_caret_edge, native_editable, plausible_text_rect,
     };
     use snip_core::{
         geometry::Point,
@@ -546,6 +705,25 @@ mod tests {
         assert_eq!(config.anchor(None, Some(mouse)), None);
         assert!(allows_text_anchor(Some(false), None, || Some(true)));
         assert!(allows_text_anchor(None, Some(false), || None));
+    }
+
+    #[test]
+    fn expanded_line_bounds_do_not_masquerade_as_a_caret() {
+        let line = RECT {
+            left: 10,
+            right: 385,
+            top: 100,
+            bottom: 121,
+        };
+        assert!(!plausible_text_rect(line, true));
+        assert!(!plausible_text_rect(line, false));
+        assert_eq!(expanded_caret_edge(-6, 3), None);
+        let glyph = RECT { left: 370, ..line };
+        assert!(plausible_text_rect(glyph, false));
+        assert_eq!(
+            anchor(glyph, expanded_caret_edge(-1, 0).unwrap()),
+            Point::new(385., 121.)
+        );
     }
 
     #[test]

@@ -711,7 +711,7 @@ impl Settings {
                     self.save_status = format!("已保存；快捷键尚未生效：{error}");
                     self.save_error = true;
                 }
-                if update_hotkeys {
+                if restart_trail || update_hotkeys {
                     app::refresh_tray(cx);
                 }
             }

@@ -1,21 +1,28 @@
 use crate::{IndicatorFocus, InputMode};
 use anyhow::{Result, ensure};
 use snip_core::geometry::{Point, Rect};
-use std::os::windows::ffi::OsStrExt;
+use std::{
+    cell::RefCell,
+    os::windows::ffi::OsStrExt,
+    time::{Duration, Instant},
+};
 use windows::{
     Win32::{
-        Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, POINT, WPARAM},
+        Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, POINT, RECT, WPARAM},
         Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromPoint},
-        System::Registry::*,
+        System::{
+            Registry::*,
+            WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
+        },
         UI::{
             Input::{
                 Ime::{IME_CMODE_NATIVE, ImmGetDefaultIMEWnd, ImmIsIME},
-                KeyboardAndMouse::GetKeyboardLayout,
+                KeyboardAndMouse::{GetKeyboardLayout, HKL},
             },
             WindowsAndMessaging::*,
         },
     },
-    core::w,
+    core::{PCWSTR, w},
 };
 
 pub fn configure_login_item(enabled: bool) -> Result<()> {
@@ -79,37 +86,86 @@ pub fn configure_login_item(enabled: bool) -> Result<()> {
     Ok(())
 }
 
-fn layout_mode(layout: windows::Win32::UI::Input::KeyboardAndMouse::HKL) -> Option<InputMode> {
-    match layout.0 as usize & 0x03ff {
-        0x04 => InputMode::from_language("zh"),
-        0x09 => InputMode::from_language("en"),
-        _ => None,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct IndicatorLayout(usize);
+
+impl IndicatorLayout {
+    pub fn language(self) -> Option<&'static str> {
+        match self.0 & 0x03ff {
+            0x04 => Some("zh"),
+            0x09 => Some("en"),
+            _ => None,
+        }
+    }
+
+    pub fn needs_resolution(self) -> bool {
+        matches!(self.0 & 0xffff, 0x007f) || self.0 & 0x03ff == 0
     }
 }
 
-pub fn input_layout(focus: IndicatorFocus) -> Option<InputMode> {
+pub fn input_layout(focus: IndicatorFocus) -> IndicatorLayout {
+    let read = |hwnd| unsafe {
+        let thread = GetWindowThreadProcessId(hwnd, None);
+        if thread == 0 {
+            0
+        } else {
+            GetKeyboardLayout(thread).0 as usize
+        }
+    };
+    let focused = read(focus.control());
+    IndicatorLayout(if focused != 0 {
+        focused
+    } else {
+        read(focus.window())
+    })
+}
+
+#[derive(Clone, Copy)]
+pub enum ResolvedIndicatorMode {
+    Bilingual(InputMode),
+    OtherLanguage,
+}
+
+fn language_tag_mode(tag: &str) -> Option<ResolvedIndicatorMode> {
+    let language = tag
+        .split(['-', '_'])
+        .next()
+        .filter(|tag| !tag.is_empty() && *tag != "und")?;
+    Some(
+        InputMode::from_language(&language.to_ascii_lowercase()).map_or(
+            ResolvedIndicatorMode::OtherLanguage,
+            ResolvedIndicatorMode::Bilingual,
+        ),
+    )
+}
+
+fn system_input_mode() -> Option<ResolvedIndicatorMode> {
+    // The ambiguity is resolved on the indicator worker, never in the paint loop.
     unsafe {
-        let thread = GetWindowThreadProcessId(focus.window(), None);
-        (thread != 0)
-            .then(|| layout_mode(GetKeyboardLayout(thread)))
-            .flatten()
+        RoInitialize(RO_INIT_MULTITHREADED).ok()?;
+        let tag = windows::Globalization::Language::CurrentInputMethodLanguageTag();
+        RoUninitialize();
+        language_tag_mode(&tag.ok()?.to_string_lossy())
     }
 }
 
-pub fn input_mode(focus: IndicatorFocus) -> Option<InputMode> {
+pub fn input_mode(
+    focus: IndicatorFocus,
+    observed: IndicatorLayout,
+) -> Option<ResolvedIndicatorMode> {
     // The layout belongs to the focused app's thread. Query its IME window
     // with timeouts, since a foreign application can be stalled or elevated.
     unsafe {
         let foreground = focus.window();
-        if GetForegroundWindow() != foreground {
+        if GetForegroundWindow() != foreground || input_layout(focus) != observed {
             return None;
         }
-        let thread = GetWindowThreadProcessId(foreground, None);
-        if thread == 0 {
-            return None;
-        }
-        let layout = GetKeyboardLayout(thread);
-        let mode = layout_mode(layout)?;
+        let mode = match observed.language() {
+            Some(language) => InputMode::from_language(language)?,
+            None if observed.needs_resolution() => return system_input_mode(),
+            None => return Some(ResolvedIndicatorMode::OtherLanguage),
+        };
+        let layout = HKL(observed.0 as *mut _);
         if mode.language == "zh" && ImmIsIME(layout).as_bool() {
             let mut ime = ImmGetDefaultIMEWnd(focus.control());
             if ime.is_invalid() {
@@ -135,11 +191,51 @@ pub fn input_mode(focus: IndicatorFocus) -> Option<InputMode> {
                     || query(GET_CONVERSION_MODE)
                         .is_some_and(|mode| mode & IME_CMODE_NATIVE.0 as usize == 0)
                 {
-                    return InputMode::from_language("en");
+                    return InputMode::from_language("en").map(ResolvedIndicatorMode::Bilingual);
                 }
             }
         }
-        Some(mode)
+        Some(ResolvedIndicatorMode::Bilingual(mode))
+    }
+}
+
+pub fn indicator_on_taskbar(point: Point) -> bool {
+    thread_local! {
+        static TASKBARS: RefCell<(Option<Instant>, Vec<RECT>)> = const { RefCell::new((None, Vec::new())) };
+    }
+    TASKBARS.with_borrow_mut(|(checked, bars)| {
+        if checked.is_none_or(|time| time.elapsed() >= Duration::from_millis(100)) {
+            *checked = Some(Instant::now());
+            bars.clear();
+            read_taskbars(bars);
+        }
+        bars.iter().any(|rect| {
+            point.x >= rect.left as f32
+                && point.x < rect.right as f32
+                && point.y >= rect.top as f32
+                && point.y < rect.bottom as f32
+        })
+    })
+}
+
+fn read_taskbars(bars: &mut Vec<RECT>) {
+    unsafe {
+        let mut add_visible = |window| {
+            let mut bounds = RECT::default();
+            if IsWindowVisible(window).as_bool() && GetWindowRect(window, &mut bounds).is_ok() {
+                bars.push(bounds);
+            }
+        };
+        if let Ok(primary) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
+            add_visible(primary);
+        }
+        let mut previous = None;
+        while let Ok(window) =
+            FindWindowExW(None, previous, w!("Shell_SecondaryTrayWnd"), PCWSTR::null())
+        {
+            add_visible(window);
+            previous = Some(window);
+        }
     }
 }
 
@@ -165,5 +261,27 @@ pub fn indicator_display_at(point: Point) -> Option<Rect> {
             (bounds.right - bounds.left) as f32,
             (bounds.bottom - bounds.top) as f32,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IndicatorLayout, ResolvedIndicatorMode, language_tag_mode};
+
+    #[test]
+    fn temporary_ime_layouts_can_be_resolved_without_mislabeling_other_languages() {
+        assert!(IndicatorLayout(0).needs_resolution());
+        assert!(IndicatorLayout(0x0c00).needs_resolution());
+        assert_eq!(IndicatorLayout(0xe0010804).language(), Some("zh"));
+        assert_eq!(IndicatorLayout(0x0409).language(), Some("en"));
+        assert!(!IndicatorLayout(0x0411).needs_resolution());
+        assert!(
+            matches!(language_tag_mode("zh-Hans-CN"), Some(ResolvedIndicatorMode::Bilingual(mode)) if mode.language == "zh")
+        );
+        assert!(matches!(
+            language_tag_mode("ja-JP"),
+            Some(ResolvedIndicatorMode::OtherLanguage)
+        ));
+        assert!(language_tag_mode("und").is_none());
     }
 }

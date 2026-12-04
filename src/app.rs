@@ -541,6 +541,7 @@ pub fn start(cx: &mut App, smoke_test: bool) {
     }
     if cx.global::<Runtime>().config.trail.enabled {
         crate::effects::start(cx);
+        refresh_trail_controls(cx);
     }
 }
 fn tray_icon() -> gpui_tray::Icon {
@@ -700,6 +701,7 @@ pub(crate) fn handle(event: Event, cx: &mut App) {
                 }
                 let enabled = !cx.global::<Runtime>().trails.is_empty();
                 cx.global_mut::<Runtime>().config.trail.enabled = enabled;
+                refresh_trail_controls(cx);
                 if !crate::is_docs_demo()
                     && let Err(e) = cx.global::<Runtime>().config.save(&Config::path())
                 {
@@ -1510,6 +1512,13 @@ pub fn refresh_tray(cx: &mut App) {
         && let Err(e) = tray.refresh_menu(cx)
     {
         tracing::warn!("托盘菜单更新失败: {e}");
+    }
+}
+
+pub(crate) fn refresh_trail_controls(cx: &mut App) {
+    refresh_tray(cx);
+    if let Some(settings) = cx.global::<Runtime>().settings {
+        let _ = settings.update(cx, |_, window, _| window.refresh());
     }
 }
 

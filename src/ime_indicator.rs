@@ -11,6 +11,8 @@ const MODE_INTERVAL: Duration = Duration::from_millis(32);
 const ACCESSIBILITY_INTERVAL: Duration = Duration::from_millis(16);
 const MAX_SAMPLE_AGE: Duration = Duration::from_millis(180);
 const IDLE_PROBE_INTERVAL: Duration = Duration::from_millis(48);
+#[cfg(target_os = "windows")]
+const TASKBAR_RESTACK_INTERVAL: Duration = Duration::from_millis(150);
 
 // Foreign applications can block native accessibility or IME queries. Keep a
 // single request in flight and let the desktop frame loop continue independently.
@@ -86,11 +88,17 @@ struct CaretTarget {
     revision: u64,
 }
 
+#[cfg(target_os = "windows")]
+type ModeTarget = (
+    snip_platform::IndicatorFocus,
+    snip_platform::IndicatorLayout,
+);
+
 struct Reader {
     #[cfg(target_os = "windows")]
     caret: Option<Probe<CaretTarget, DesktopPoint>>,
     #[cfg(target_os = "windows")]
-    mode: Probe<snip_platform::IndicatorFocus, snip_platform::InputMode>,
+    mode: Probe<ModeTarget, snip_platform::ResolvedIndicatorMode>,
     #[cfg(target_os = "windows")]
     focus_events: snip_platform::IndicatorFocusEvents,
     #[cfg(target_os = "windows")]
@@ -98,9 +106,9 @@ struct Reader {
     #[cfg(target_os = "windows")]
     caret_revision: u64,
     #[cfg(target_os = "windows")]
-    last_chinese_mode: Option<(Instant, snip_platform::InputMode)>,
+    last_layout: Option<snip_platform::IndicatorLayout>,
     #[cfg(target_os = "windows")]
-    last_visible_mode: Option<(Instant, snip_platform::InputMode)>,
+    last_visible_mode: Option<snip_platform::InputMode>,
     #[cfg(target_os = "macos")]
     caret: Option<Probe<i32, DesktopPoint>>,
     #[cfg(target_os = "macos")]
@@ -114,7 +122,9 @@ impl Reader {
         Self {
             caret: None,
             #[cfg(target_os = "windows")]
-            mode: Probe::start("ime-mode", || snip_platform::input_mode),
+            mode: Probe::start("ime-mode", || {
+                |(focus, layout)| snip_platform::input_mode(focus, layout)
+            }),
             #[cfg(target_os = "windows")]
             focus_events: snip_platform::IndicatorFocusEvents::watch(),
             #[cfg(target_os = "windows")]
@@ -122,7 +132,7 @@ impl Reader {
             #[cfg(target_os = "windows")]
             caret_revision: 0,
             #[cfg(target_os = "windows")]
-            last_chinese_mode: None,
+            last_layout: None,
             #[cfg(target_os = "windows")]
             last_visible_mode: None,
             #[cfg(target_os = "macos")]
@@ -143,34 +153,36 @@ impl Reader {
             self.last_focus_event = focus_event;
             self.caret_revision = self.caret_revision.wrapping_add(1);
         }
-        let Some((focus, source)) =
-            snip_platform::indicator_focus(read_caret || self.last_chinese_mode.is_some())
+        let chinese_layout = self
+            .last_layout
+            .is_some_and(|layout| layout.language() == Some("zh"));
+        let Some((focus, source)) = snip_platform::indicator_focus(read_caret || chinese_layout)
         else {
             // A foreground window can be briefly absent during native focus handoffs.
             self.caret_revision = self.caret_revision.wrapping_add(1);
-            return self
-                .last_visible_mode
-                .filter(|(time, _)| time.elapsed() < MODE_INTERVAL * 3)
-                .map(|(_, mode)| (mode, None));
+            return self.last_visible_mode.map(|mode| (mode, None));
         };
-        let Some(layout) = snip_platform::input_layout(focus) else {
-            self.last_visible_mode = None;
-            return None;
-        };
-        let mode = if layout.language == "zh" {
-            if let Some(mode) = self.mode.sample(focus, MODE_INTERVAL).copied() {
-                self.last_chinese_mode = Some((Instant::now(), mode));
-                mode
-            } else {
-                self.last_chinese_mode
-                    .filter(|(time, _)| time.elapsed() < MODE_INTERVAL * 3)
-                    .map_or(layout, |(_, mode)| mode)
+        use snip_platform::{InputMode, ResolvedIndicatorMode};
+        let layout = snip_platform::input_layout(focus);
+        let same_layout = self.last_layout == Some(layout);
+        self.last_layout = Some(layout);
+        let mode = match layout.language() {
+            Some("en") => Some(InputMode { language: "en" }),
+            language if language.is_some() || layout.needs_resolution() => {
+                match self.mode.sample((focus, layout), MODE_INTERVAL).copied() {
+                    Some(ResolvedIndicatorMode::Bilingual(mode)) => Some(mode),
+                    Some(ResolvedIndicatorMode::OtherLanguage) => None,
+                    None if layout.needs_resolution() => self.last_visible_mode,
+                    None => self
+                        .last_visible_mode
+                        .filter(|_| same_layout)
+                        .or(Some(InputMode { language: "zh" })),
+                }
             }
-        } else {
-            self.last_chinese_mode = None;
-            layout
+            _ => None,
         };
-        self.last_visible_mode = Some((Instant::now(), mode));
+        self.last_visible_mode = mode;
+        let mode = mode?;
         let caret = if !read_caret {
             self.caret = None;
             None
@@ -257,6 +269,10 @@ struct Badge {
     visible: bool,
     #[cfg(target_os = "windows")]
     move_pending: bool,
+    #[cfg(target_os = "windows")]
+    raise_pending: bool,
+    #[cfg(target_os = "windows")]
+    last_taskbar_raise: Option<Instant>,
 }
 
 pub fn display_interval(cx: &App) -> Option<Duration> {
@@ -280,6 +296,8 @@ pub fn sync(cx: &mut App) {
         let mut reader = Reader::new();
         let mut config = IndicatorConfig::default();
         let mut last_sample = None;
+        #[cfg(target_os = "windows")]
+        let mut last_present = None::<Instant>;
         loop {
             let frame_start = Instant::now();
             let interval = cx.update(|cx| {
@@ -301,10 +319,20 @@ pub fn sync(cx: &mut App) {
                         .then(|| snip_platform::cursor_position().ok())
                         .flatten();
                     let sample = (mode, caret, pointer);
-                    if last_sample == Some(sample) && visible(cx) {
+                    #[cfg(target_os = "windows")]
+                    let refresh_layer = pointer.is_some()
+                        && last_present
+                            .is_none_or(|time| time.elapsed() >= TASKBAR_RESTACK_INTERVAL);
+                    #[cfg(target_os = "macos")]
+                    let refresh_layer = false;
+                    if last_sample == Some(sample) && visible(cx) && !refresh_layer {
                         return interval.max(Duration::from_millis(16));
                     }
                     last_sample = Some(sample);
+                    #[cfg(target_os = "windows")]
+                    {
+                        last_present = Some(Instant::now());
+                    }
                     present(&config, &mode, caret, pointer, cx);
                 } else {
                     last_sample = None;
@@ -387,6 +415,10 @@ fn open(appearance: Appearance, cx: &mut App) -> anyhow::Result<(AnyWindowHandle
                 visible: false,
                 #[cfg(target_os = "windows")]
                 move_pending: false,
+                #[cfg(target_os = "windows")]
+                raise_pending: false,
+                #[cfg(target_os = "windows")]
+                last_taskbar_raise: None,
             })
         },
     )
@@ -421,6 +453,10 @@ fn present(
     pointer: Option<DesktopPoint>,
     cx: &mut App,
 ) {
+    #[cfg(target_os = "windows")]
+    let over_taskbar = pointer.is_some_and(snip_platform::indicator_on_taskbar);
+    #[cfg(target_os = "windows")]
+    let caret = if over_taskbar { None } else { caret };
     let caret_display = caret.and_then(|point| display_at(point, cx));
     let caret = caret.filter(|_| caret_display.is_some());
     let Some((anchor, follows_caret)) = config.anchor(caret, pointer) else {
@@ -469,6 +505,19 @@ fn present(
             let move_window = v.origin != Some(origin);
             v.visible = true;
             v.origin = Some(origin);
+            #[cfg(target_os = "windows")]
+            {
+                if show
+                    || (over_taskbar
+                        && v.last_taskbar_raise
+                            .is_none_or(|time| time.elapsed() >= TASKBAR_RESTACK_INTERVAL))
+                {
+                    v.raise_pending = true;
+                    v.last_taskbar_raise = over_taskbar.then(Instant::now);
+                } else if !over_taskbar {
+                    v.last_taskbar_raise = None;
+                }
+            }
             if move_window {
                 tracing::trace!(
                     x = origin.x,
@@ -493,21 +542,27 @@ fn present(
             }
         }
         #[cfg(target_os = "windows")]
-        if (move_window || show) && !view.read(cx).move_pending {
+        if (move_window || show || view.read(cx).raise_pending) && !view.read(cx).move_pending {
             let _ = raw;
             view.update(cx, |v, _| v.move_pending = true);
             cx.spawn(async move |cx| {
                 let native = handle.update(cx, |_, w, cx| {
-                    let origin = view.update(cx, |v, _| {
+                    let (origin, raise) = view.update(cx, |v, _| {
                         v.move_pending = false;
-                        v.origin.filter(|_| v.visible)
-                    })?;
-                    Some((app::raw(w).ok()?, origin))
+                        (
+                            v.origin.filter(|_| v.visible),
+                            std::mem::take(&mut v.raise_pending),
+                        )
+                    });
+                    Some((app::raw(w).ok()?, origin?, raise))
                 });
-                if let Ok(Some((raw, origin))) = native {
+                if let Ok(Some((raw, origin, raise))) = native {
                     let _ = snip_platform::move_window(raw, origin.x, origin.y, 1.);
                     if !snip_platform::window_visible(raw).unwrap_or(false) {
                         let _ = snip_platform::show_window(raw, true);
+                    }
+                    if raise {
+                        let _ = snip_platform::raise_overlay(raw);
                     }
                 }
             })
