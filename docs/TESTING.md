@@ -6,6 +6,8 @@
 
 配置测试覆盖首次安装默认开启蓝粉柔光丝带和输入法指示器，以及沿用旧配置目录和已保存的关闭选项。macOS ARM64 通过格式化、编译、Clippy 及工作区 169 项测试，另有 4 项交互用例默认跳过。Release 测试包通过应用签名、ZIP 解包和 DMG 校验，托盘、贴图窗口和截图工具栏原生冒烟均通过。新旧安装包的原生冒烟均记录到既有 GPUI `RefCell already borrowed` 日志。Windows AMD64 平台库和更新器通过交叉编译检查，原生 GUI 未在 Windows 桌面运行。 [官网验证记录](WEBSITE.md)
 
+v0.1.0 标签指向 `5c04d329de9db8ec703007c25b9105c59a7ff7b2`。Windows AMD64 原生 CI 通过 168 项测试、Release 构建和打包，3 项交互用例默认跳过。GitHub 两次未能分配 macOS ARM64 托管运行器，本次 macOS 发行包由同一标签源码在本机原生构建，169 项 Rust 测试和 6 项分发流程测试通过。三个公开制品均返回 HTTP 200，SHA-256 与 GitHub 资产摘要及公开清单一致。已核对 Windows GUI 架构、旧版升级副本、macOS ARM64 架构、版本号和旧版可执行路径。macOS 发行包未公证。 [公开发行版](https://github.com/junyi-deep/simple-snip/releases/tag/v0.1.0) [标签流水线](https://github.com/junyi-deep/simple-snip/actions/runs/47872557362)
+
 ## 2026-12-04 · macOS 文本光标指示灯的位置
 
 在本机 48 点字的原生 `NSTextView` 合成测试框中，系统辅助功能返回的零长度选区顶部为 216 点，原生插入光标顶部为 272 点、底部为 328 点。旧版指示灯从 276 点开始，落在光标范围内。回归测试用这组坐标复现偏差，也覆盖空白编辑区、原本正确的光标矩形和屏幕底边避让。
