@@ -10,13 +10,13 @@ python3 scripts/notices.py --target aarch64-apple-darwin
 bash packaging/macos/bundle.sh release
 ```
 
-生成 `dist/Simple Snip.app`、`SimpleSnip_<version>_macos-arm64_unsigned.zip` 和同名 DMG，版本取自 Info.plist。脚本断言 ARM64，嵌入原创图标和 Info.plist，校验 ad-hoc 签名；这是本地测试签名，**未公证**。原始 `assets/icons/app.svg` 与 `scripts/make-icons.py` 独立设计，无专有图片资源。
+生成 `dist/DeskFacet.app`、`DeskFacet_<version>_macos-arm64_unsigned.zip` 和同名 DMG，版本取自 Info.plist。脚本断言 ARM64，嵌入原创图标和 Info.plist，校验 ad-hoc 签名；这是本地测试签名，**未公证**。原始 `assets/icons/app.svg` 与 `scripts/make-icons.py` 独立设计，无专有图片资源。
 
-本地包重建会改变 ad-hoc 代码身份，已有 TCC 录屏条目可能仍绑定旧程序；请移除旧条目并重新添加当前 `.app`。本机 `security find-identity -v -p codesigning` 返回 0 个有效身份，不能交付持久的正式签名。脚本支持通过 `SIMPLE_SNIP_SIGN_IDENTITY` 指定已有有效身份（hardened runtime / timestamp），不会生成证书或降低系统权限要求。
+本地包重建会改变 ad-hoc 代码身份，已有 TCC 录屏条目可能仍绑定旧程序；请移除旧条目并重新添加当前 `.app`。本机 `security find-identity -v -p codesigning` 返回 0 个有效身份，不能交付持久的正式签名。脚本支持通过 `DESKFACET_SIGN_IDENTITY` 指定已有有效身份（hardened runtime / timestamp），不会生成证书或降低系统权限要求。
 
-如果安装在 `/Applications`，请从菜单栏退出 Simple Snip，在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」中用 `−` 移除旧条目，再用 `+` 添加 `/Applications/Simple Snip.app` 并开启。重新打开应用后按 F1，或在「偏好设置 → 关于」点击「重新验证」。关闭设置窗口后应用仍在菜单栏运行。
+如果安装在 `/Applications`，请从菜单栏退出 DeskFacet，在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」中用 `−` 移除旧条目，再用 `+` 添加 `/Applications/DeskFacet.app` 并开启。重新打开应用后按 F1，或在「偏好设置 → 关于」点击「重新验证」。关闭设置窗口后应用仍在菜单栏运行。
 
-支持录屏清理的应用内更新器会用当前安装包的签名要求验证新版。确认要求不兼容时，旧进程退出并成功替换应用后，更新助手会尝试清除当前用户的 Simple Snip 录屏授权，再打开新版。新版会提示清理结果并提供系统设置入口，录屏授权由用户重新确认。清理失败时可直接在系统设置移除旧条目并添加新版。兼容的签名升级会保留旧授权。已经安装的旧版更新器需要先升级一次，下一次应用内更新才会执行该流程。
+支持录屏清理的应用内更新器会用当前安装包的签名要求验证新版。确认要求不兼容时，旧进程退出并成功替换应用后，更新助手会尝试清除当前用户的 DeskFacet 录屏授权，再打开新版。新版会提示清理结果并提供系统设置入口，录屏授权由用户重新确认。清理失败时可直接在系统设置移除旧条目并添加新版。兼容的签名升级会保留旧授权。已经安装的旧版更新器需要先升级一次，下一次应用内更新才会执行该流程。
 
 正式分发流程已接入打包脚本和标签流水线：配置有效 Developer ID Application 身份与公证凭据后，自动签名、公证、staple 并校验应用和 DMG。详见 [macOS 签名与公证](MACOS_SIGNING.md)。当前未提供证书或公证凭据，未执行真实公证；未配置时仍为 `_unsigned` 测试包。下载后出现 Apple 无法验证提示的原因是分发签名 / 公证缺失，与录屏权限不同。
 
@@ -27,20 +27,20 @@ bash packaging/macos/bundle.sh release
 ```sh
 bash packaging/macos/bundle.sh debug
 open -n \
-  --env 'RUST_LOG=simple_snip=debug,snip_platform=debug' \
+  --env 'RUST_LOG=deskfacet=debug,snip_platform=debug' \
   --env 'RUST_BACKTRACE=1' \
-  --stdout /tmp/simple-snip-debug.stdout.log \
-  --stderr /tmp/simple-snip-debug.stderr.log \
-  "$PWD/dist/Simple Snip.app"
-tail -f /tmp/simple-snip-debug.{stdout,stderr}.log
+  --stdout /tmp/deskfacet-debug.stdout.log \
+  --stderr /tmp/deskfacet-debug.stderr.log \
+  "$PWD/dist/DeskFacet.app"
+tail -f /tmp/deskfacet-debug.{stdout,stderr}.log
 ```
 
-Debug 模式使用 `target/aarch64-apple-darwin/debug/simple-snip`，只封装并签名 `.app`，不生成 ZIP / DMG。权限在系统设置中添加当前 `dist/Simple Snip.app`；不要混用其他预览包、下载包或 `target/debug` 裸程序。完成授权后保持该构建不变，完整退出并重新启动后测试截图。
+Debug 模式使用 `target/aarch64-apple-darwin/debug/deskfacet`，只封装并签名 `.app`，不生成 ZIP / DMG。权限在系统设置中添加当前 `dist/DeskFacet.app`；不要混用其他预览包、下载包或 `target/debug` 裸程序。完成授权后保持该构建不变，完整退出并重新启动后测试截图。
 
 若开关已开仍被拒绝，检查当前签名：
 
 ```sh
-codesign -d -r- 'dist/Simple Snip.app'
+codesign -d -r- 'dist/DeskFacet.app'
 ```
 
 2026-11-01 本机实际遇到 TCC 日志 `Failed to match existing code requirement`：授权记录要求旧 cdhash，当前包已经是另一 cdhash。重启或只看开关不能证明当前代码已获得授权。确认该原因、并同意撤销本应用已有录屏授权后，可仅重置这一条服务：
@@ -51,7 +51,7 @@ tccutil reset ScreenCapture dev.simplesnip.desktop
 
 随后启动当前包，在「隐私与安全 → 录屏与系统录音」重新添加当前 `.app` 并开启；文件选择框必须选中应用并点击「打开」，最后完成系统要求的退出 / 重开。系统触控 ID / 密码和最终授权由用户完成。不要重置所有应用权限，也不要在每次启动脚本中自动执行 reset。
 
-如果 `tccutil` 返回 `Failed to reset`，在系统日志中检查 TCC 的具体错误。2026-11-26 本机从 tty7 运行时，`tccd` 已找到应用 ID，但报 `Failed to create attribution chain from message`，旧录屏条目仍在。完全退出 Simple Snip 后，从 macOS 自带的「终端」重新执行上述定向命令，实际返回重置成功。
+如果 `tccutil` 返回 `Failed to reset`，在系统日志中检查 TCC 的具体错误。2026-11-26 本机从 tty7 运行时，`tccd` 已找到应用 ID，但报 `Failed to create attribution chain from message`，旧录屏条目仍在。当时完全退出旧版应用后，从 macOS 自带的「终端」重新执行上述定向命令，实际返回重置成功。
 
 固定 `.app` 路径不能让 ad-hoc 身份跨构建稳定。长期调试应使用同一有效 Apple Development 签名身份；机制见 [Apple TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)。现有证书分支会启用 hardened runtime，若需要 LLDB 附加还需调试专用的 `get-task-allow`，不能带入 Release。
 
@@ -65,9 +65,13 @@ python scripts/notices.py --target x86_64-pc-windows-msvc
 ./packaging/windows/package.ps1
 ```
 
-生成标注 local-test 的便携 ZIP，GUI subsystem 不显示控制台，构建时嵌入图标；GPUI 自带 manifest 声明 PerMonitorV2。正式发布前检查实际 DLL / CRT 依赖和证书签名；安装包尚未制作。
+生成 `DeskFacet_<version>_win-amd64_unsigned.zip`，入口为 `DeskFacet.exe`。GUI 程序启动时不显示控制台，构建时嵌入图标和产品元数据。GPUI 的 manifest 声明 PerMonitorV2。
 
 本机从 macOS 执行完整 Windows GUI cargo check 时，GPUI build.rs 报 `NotAttempted("llvm-rc")`，因此未生成 Windows 可执行文件。平台库已能通过 `cargo check -p snip-platform --target x86_64-pc-windows-msvc`。应在 CI / Windows 原生环境完成资源编译、链接和运行测试，不能把 Rust target 已安装等同于平台构建完成。
+
+## 品牌升级兼容性
+
+DeskFacet 延用原 macOS bundle ID 和 GitHub 仓库地址。旧版更新器需要按原二进制路径验证和提取更新包，macOS 应用包内提供兼容路径，Windows ZIP 将兼容副本放在 `upgrade/` 中。新安装使用 `DeskFacet` 配置目录。已有 Simple Snip 配置目录的安装继续读取其中的偏好和历史记录，更新也按原路径替换已有应用。
 
 ## CI
 

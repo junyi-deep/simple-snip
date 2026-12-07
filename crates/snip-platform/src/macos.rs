@@ -312,7 +312,7 @@ pub fn accessibility_permission() -> bool {
 pub fn scroll_at(point: Point) -> Result<()> {
     ensure!(
         accessibility_permission(),
-        "自动滚动需要辅助功能权限。请在系统设置 → 隐私与安全性 → 辅助功能中允许 Simple Snip；也可继续手动滚动采集。"
+        "自动滚动需要辅助功能权限。请在系统设置 → 隐私与安全性 → 辅助功能中允许 DeskFacet；也可继续手动滚动采集。"
     );
     // The OS may reject synthetic input without Accessibility. Never bypass it.
     let event = CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Pixel, 1, -350, 0, 0)

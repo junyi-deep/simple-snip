@@ -3,7 +3,7 @@
     all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "windows", target_arch = "x86_64")
 )))]
-compile_error!("Simple Snip supports only macos-arm64 and win-amd64");
+compile_error!("DeskFacet supports only macos-arm64 and win-amd64");
 mod animation;
 mod app;
 #[cfg(debug_assertions)]
@@ -39,7 +39,7 @@ fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "simple_snip=info,snip_platform=info".into()),
+                .unwrap_or_else(|_| "deskfacet=info,snip_platform=info".into()),
         )
         .init();
     let config_path = snip_core::config::Config::path();
@@ -82,7 +82,7 @@ fn main() {
     let _instance = match instance {
         Ok(file) => {
             if file.try_lock().is_err() {
-                tracing::error!("Simple Snip 已在运行，请从系统托盘打开。");
+                tracing::error!("DeskFacet 已在运行，请从系统托盘打开。");
                 return;
             }
             file

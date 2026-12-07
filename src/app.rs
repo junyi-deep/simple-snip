@@ -223,7 +223,7 @@ pub(crate) fn init_test_runtime(cx: &mut App) -> async_channel::Receiver<Event> 
     rx
 }
 gpui_kit::actions!(
-    simple_snip,
+    deskfacet,
     [
         Capture,
         LongCapture,
@@ -512,7 +512,7 @@ pub fn start(cx: &mut App, smoke_test: bool) {
     let icon = tray_icon();
     match gpui_tray::Tray::builder()
         .icon(icon)
-        .tooltip("Simple Snip — F1 截图 / F3 贴图")
+        .tooltip("DeskFacet — F1 截图 / F3 贴图")
         .menu(menu)
         .on_activate(Preferences)
         .build(cx)
@@ -592,9 +592,9 @@ fn menu(cx: &mut App) -> Vec<MenuItem> {
         MenuItem::separator(),
         MenuItem::action("截图历史…", History),
         MenuItem::action("偏好设置…", Preferences),
-        MenuItem::action("关于 Simple Snip", About),
+        MenuItem::action("关于 DeskFacet · 屏间", About),
         MenuItem::separator(),
-        MenuItem::action("退出 Simple Snip", Quit),
+        MenuItem::action("退出 DeskFacet", Quit),
     ]
 }
 static CLIPBOARD_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1566,15 +1566,16 @@ fn show_screen_permission_prompt(note: &str, cx: &mut App) {
     });
     let detail = if let Some(bundle) = bundle {
         format!(
-            "{note}截图仅在本地处理。请在「屏幕与系统音频录制」中启用下方应用。若列表中没有 Simple Snip，用 + 添加。若开关已开仍无法截图，先用 − 移除旧条目，再用 + 添加当前应用。授权后退出并重新打开 Simple Snip。\n\n{bundle}"
+            "{note}截图仅在本地处理。请在「屏幕与系统音频录制」中启用下方应用。若列表中没有 DeskFacet，用 + 添加。若开关已开仍无法截图，先用 − 移除旧条目，再用 + 添加当前应用。授权后退出并重新打开 DeskFacet。\n\n{bundle}"
         )
     } else {
-        "请先通过 Simple Snip.app 启动，再在「屏幕与系统音频录制」中添加该应用包。截图仅在本地处理。".into()
+        "请先通过 DeskFacet.app 启动，再在「屏幕与系统音频录制」中添加该应用包。截图仅在本地处理。"
+            .into()
     };
     if let Ok(receiver) = handle.update(cx, |_, w, cx| {
         w.prompt(
             PromptLevel::Warning,
-            "允许 Simple Snip 读取屏幕",
+            "允许 DeskFacet 读取屏幕",
             Some(&detail),
             &[
                 PromptButton::ok("打开系统设置"),

@@ -8,7 +8,6 @@ use gpui_kit::*;
 use image::{Rgba, RgbaImage};
 use snip_core::{
     annotation::{Annotation, Document, Tool},
-    config::{TrailAnimation, TrailColorMode},
     geometry::{DisplayMap, Point as ImagePoint, Rect},
 };
 use std::sync::{
@@ -34,7 +33,15 @@ pub fn run(cx: &mut App) {
     let id = u64::from(screen.id()) as u32;
     cx.spawn(async move |cx| {
         let result = async {
-            let image = smol::unblock(|| make_page(1440, 960)).await?;
+            let code_demo = mode == "ocr-code";
+            let image = smol::unblock(move || {
+                if code_demo {
+                    make_code_page()
+                } else {
+                    make_page(1440, 960)
+                }
+            })
+            .await?;
             cx.update(|cx| -> anyhow::Result<()> {
                 match mode.as_str() {
                     "settings-light" | "settings-dark" | "update-toast" => {
@@ -45,7 +52,7 @@ pub fn run(cx: &mut App) {
                         };
                         cx.global_mut::<Runtime>().config.theme = preference.into();
                         cx.global_mut::<Runtime>().config.save_directory =
-                            "/Example/Simple Snip".into();
+                            "/Example/DeskFacet".into();
                         crate::ui::apply_theme(preference, cx);
                         let handle = crate::settings::Settings::open_section(section, cx)?;
                         if mode == "update-toast" {
@@ -58,9 +65,7 @@ pub fn run(cx: &mut App) {
                         cx.global_mut::<Runtime>().settings = Some(handle);
                     }
                     "trail" => {
-                        cx.global_mut::<Runtime>().config.trail.animation = TrailAnimation::Comet;
-                        cx.global_mut::<Runtime>().config.trail.color_mode =
-                            TrailColorMode::Gradient;
+                        cx.global_mut::<Runtime>().config.trail = Default::default();
                         crate::effects::start(cx);
                         let handle = crate::settings::Settings::open_section(6, cx)?;
                         cx.global_mut::<Runtime>().settings = Some(handle);
@@ -95,7 +100,10 @@ pub fn run(cx: &mut App) {
                             }
                             Arc::new(stitch.image)
                         } else {
-                            image.clone()
+                            Arc::new(
+                                image::imageops::crop_imm(image.as_ref(), 65, 190, 1040, 365)
+                                    .to_image(),
+                            )
                         };
                         let pin_id = 1;
                         let placement = if mode == "long" {
@@ -104,7 +112,10 @@ pub fn run(cx: &mut App) {
                                 size(px(450.), px(800.)),
                             ))
                         } else {
-                            None
+                            Some(Bounds::new(
+                                bounds.origin + point(px(340.), px(205.)),
+                                size(px(760.), px(267.)),
+                            ))
                         };
                         let (handle, view) = PinView::open_prepared(
                             pin_id,
@@ -199,7 +210,7 @@ fn backdrop(image: Arc<RgbaImage>, bounds: Bounds<Pixels>, cx: &mut App) -> anyh
         },
         cx,
         |w, cx| {
-            w.set_window_title("Simple Snip · 示例内容");
+            w.set_window_title("DeskFacet · 示例内容");
             app::apply_style(
                 w,
                 snip_platform::WindowStyle {
@@ -260,14 +271,14 @@ fn make_page(width: u32, height: u32) -> anyhow::Result<Arc<RgbaImage>> {
         });
     };
     text(
-        "Simple Snip · 灵感工作台",
+        "DeskFacet · 灵感工作台",
         72.,
         54.,
         42. * sx,
         [24, 42, 68, 255],
     );
     text(
-        "Capture ideas. Keep your flow.",
+        "项目计划 · 本地示例",
         72.,
         124.,
         25. * sx,
@@ -312,6 +323,44 @@ fn make_page(width: u32, height: u32) -> anyhow::Result<Arc<RgbaImage>> {
             23. * sx,
             [0, 143, 135, 255],
         );
+    }
+    crate::editor::render_document(doc, crate::editor::identity(&source)).map(|(_, image)| image)
+}
+
+fn make_code_page() -> anyhow::Result<Arc<RgbaImage>> {
+    let source = Arc::new(RgbaImage::from_fn(1440, 960, |x, y| {
+        let color = if (160..1070).contains(&x) && (148..660).contains(&y) {
+            [248, 250, 255, 255]
+        } else {
+            [225, 234, 250, 255]
+        };
+        Rgba(color)
+    }));
+    let mut doc = Document::new(source.clone());
+    let lines = [
+        "DeskFacet · locales.json",
+        "{",
+        r#"  "welcome": "你好，{name}","#,
+        r#"  "items": "共 {{count}} 项","#,
+        r#"  "locales": ["zh-CN", "en-US"],"#,
+        r#"  "enabled": true"#,
+        "}",
+    ];
+    for (row, line) in lines.into_iter().enumerate() {
+        let y = 175. + row as f32 * 48.;
+        doc.add(Annotation {
+            tool: Tool::Text,
+            points: vec![ImagePoint::new(205., y), ImagePoint::new(825., y + 36.)],
+            color: if row == 0 {
+                [35, 68, 149, 255]
+            } else {
+                [28, 42, 68, 255]
+            },
+            width: 2.4,
+            text: line.into(),
+            watermark: Default::default(),
+            arrow_style: Default::default(),
+        });
     }
     crate::editor::render_document(doc, crate::editor::identity(&source)).map(|(_, image)| image)
 }

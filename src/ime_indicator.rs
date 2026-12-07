@@ -316,6 +316,7 @@ pub fn sync(cx: &mut App) {
         return;
     }
     let display = display_interval(cx);
+    let executor = cx.background_executor().clone();
     let task = cx.spawn(async move |cx| {
         let mut reader = Reader::new();
         let mut config = IndicatorConfig::default();
@@ -366,7 +367,9 @@ pub fn sync(cx: &mut App) {
                 interval
             });
             let remaining = interval.saturating_sub(frame_start.elapsed());
-            smol::Timer::after(remaining.max(Duration::from_millis(1))).await;
+            executor
+                .timer(remaining.max(Duration::from_millis(1)))
+                .await;
         }
     });
     cx.global_mut::<Indicator>().task = Some(task);

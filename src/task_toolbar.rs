@@ -74,9 +74,9 @@ fn build(
         cx,
         |w, cx| {
             w.set_window_title(if gif {
-                "Simple Snip · GIF 控制栏"
+                "DeskFacet · GIF 控制栏"
             } else {
-                "Simple Snip · 长截图控制栏"
+                "DeskFacet · 长截图控制栏"
             });
             app::apply_style(w, snip_platform::WindowStyle::default());
             w.on_window_should_close(cx, |w, cx| {

@@ -1,1 +1,20 @@
 1 ICON "assets/icons/app.ico"
+
+1 VERSIONINFO
+FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "DeskFacet"
+            VALUE "InternalName", "deskfacet"
+            VALUE "OriginalFilename", "DeskFacet.exe"
+            VALUE "ProductName", "DeskFacet"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

@@ -218,6 +218,7 @@ pub struct EditorView {
     arrow_style: ArrowStyle,
     pointer: Option<Point<Pixels>>,
     text_anchor: Option<ImagePoint>,
+    text_system: Arc<WindowTextSystem>,
     next_number: u32,
     size_input: Entity<InputState>,
     _size_subscription: Subscription,
@@ -418,6 +419,7 @@ impl EditorView {
             arrow_style: style.arrow,
             pointer: None,
             text_anchor: None,
+            text_system: w.text_system().clone(),
             text_index: None,
             text_tool: Tool::Text,
             watermark: snip_core::annotation::WatermarkStyle {
@@ -654,7 +656,7 @@ impl EditorView {
         self.remember_fields(cx, 1);
         if let Some(i) = self.selected.filter(|i| *i < self.doc.objects.len()) {
             self.doc.checkpoint();
-            self.doc.objects[i].width = width;
+            self.set_object_size(i, width);
             self.refresh(cx);
         }
         cx.notify();
@@ -864,6 +866,59 @@ impl EditorView {
         cx.notify();
     }
     #[cfg(debug_assertions)]
+    pub(crate) fn fixture_inline_text(
+        &mut self,
+        commit: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.choose_tool(Tool::Text, w, cx);
+        self.width = 8.;
+        self.begin_text(ImagePoint::new(300., 96.), None, w, cx);
+        self.text
+            .update(cx, |field, cx| field.set_value("国Wii", w, cx));
+        if commit {
+            self.commit_text(cx);
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn fixture_annotation(&mut self, cx: &mut Context<Self>) {
+        for (tool, start, end, color) in [
+            (
+                Tool::Rectangle,
+                (32., 127.),
+                (405., 176.),
+                [42, 112, 255, 255],
+            ),
+            (Tool::Arrow, (581., 254.), (415., 162.), [42, 112, 255, 255]),
+            (
+                Tool::Rectangle,
+                (34., 261.),
+                (394., 310.),
+                [247, 94, 146, 255],
+            ),
+        ] {
+            let annotation = Annotation {
+                tool,
+                points: vec![
+                    ImagePoint::new(start.0, start.1),
+                    ImagePoint::new(end.0, end.1),
+                ],
+                color,
+                width: 4.,
+                text: String::new(),
+                watermark: Default::default(),
+                arrow_style: Default::default(),
+            };
+            self.pending_annotations
+                .push((annotation.clone(), self.generation + 1));
+            self.doc.add(annotation);
+        }
+        self.refresh(cx);
+    }
+
+    #[cfg(debug_assertions)]
     pub(crate) fn fixture_watermark(
         &mut self,
         bitmap: bool,
@@ -885,7 +940,7 @@ impl EditorView {
         }
         self.width = 4.;
         self.watermark_input
-            .update(cx, |t, cx| t.set_value("Simple Snip", w, cx));
+            .update(cx, |t, cx| t.set_value("DeskFacet", w, cx));
         self.place_watermark(ImagePoint::new(290., 310.), cx);
     }
 
@@ -1081,6 +1136,57 @@ impl EditorView {
         point
     }
 
+    fn shaped_text_width(&self, text: &str, font_size: Pixels) -> Pixels {
+        self.text_system
+            .layout_line(
+                text,
+                font_size,
+                &[TextRun {
+                    len: text.len(),
+                    font: gpui_kit::font(annotation_font_family()),
+                    ..Default::default()
+                }],
+                None,
+            )
+            .width
+    }
+
+    fn inline_text_size(&self, text: &str, width: f32) -> gpui_kit::Size<Pixels> {
+        let font = width * 6. + 12.;
+        size(
+            self.shaped_text_width(text, px(font)).max(px(1.)) + px(2.),
+            px(font * 1.3),
+        )
+    }
+
+    fn set_object_size(&mut self, index: usize, width: f32) {
+        let annotation = &self.doc.objects[index];
+        if annotation.tool == Tool::Text && annotation.points.len() >= 2 {
+            let size = self.inline_text_size(&annotation.text, width);
+            let from = annotation.points[0];
+            self.doc.objects[index].points[1] = ImagePoint::new(
+                from.x + f32::from(size.width),
+                from.y + f32::from(size.height),
+            );
+        }
+        self.doc.objects[index].width = width;
+    }
+
+    fn inline_text_position(&self, anchor: ImagePoint, size: gpui_kit::Size<Pixels>) -> ImagePoint {
+        let mut p = self.text_top_left(anchor);
+        if self.text_index.is_none() {
+            p.x = p.x.clamp(
+                0.,
+                (self.rendered.width() as f32 - f32::from(size.width)).max(0.),
+            );
+            p.y = p.y.clamp(
+                0.,
+                (self.rendered.height() as f32 - f32::from(size.height)).max(0.),
+            );
+        }
+        p
+    }
+
     fn apply_watermark_style(&mut self, cx: &mut Context<Self>) {
         if let Some(index) = self.selected_watermark() {
             self.doc.checkpoint();
@@ -1094,12 +1200,14 @@ impl EditorView {
         let Some(anchor) = self.text_anchor.take() else {
             return;
         };
+        let text = self.text.read(cx).value().to_string();
         let p = if self.text_index.is_some() {
             anchor
         } else {
-            self.transform.inverse(self.text_top_left(anchor))
+            self.transform.inverse(
+                self.inline_text_position(anchor, self.inline_text_size(&text, self.width)),
+            )
         };
-        let text = self.text.read(cx).value().to_string();
         let index = self.text_index.take();
         self.commit_text_at(p, index, self.text_tool, text, cx);
     }
@@ -1114,11 +1222,16 @@ impl EditorView {
     ) {
         if !text.trim().is_empty() {
             let font = self.width * 6. + 12.;
+            let size = if tool == Tool::Text {
+                self.inline_text_size(&text, self.width)
+            } else {
+                size(px(text_width(&text, font)), px(font * 1.3))
+            };
             let a = Annotation {
                 tool,
                 points: vec![
                     p,
-                    ImagePoint::new(p.x + text_width(&text, font), p.y + font * 1.3),
+                    ImagePoint::new(p.x + f32::from(size.width), p.y + f32::from(size.height)),
                 ],
                 color: self.color,
                 width: self.width,
@@ -1162,7 +1275,7 @@ impl EditorView {
                 self.doc.checkpoint();
             }
             self.last_wheel = Some(now);
-            self.doc.objects[i].width = (self.doc.objects[i].width
+            let width = (self.doc.objects[i].width
                 + delta.signum()
                     * if self.doc.objects[i].tool.is_typographic() {
                         1. / 6.
@@ -1181,7 +1294,8 @@ impl EditorView {
                     128.
                 },
             );
-            self.width = self.doc.objects[i].width;
+            self.set_object_size(i, width);
+            self.width = width;
             self.pending_annotations.clear();
             self.refresh(cx);
         } else if self.tool != Tool::Select {
@@ -2963,6 +3077,9 @@ impl Render for EditorView {
             .filter(|_| self.text_anchor.is_none())
             .and_then(|i| self.doc.objects.get(i));
         let selected_handles = selected.map_or_else(Vec::new, geometry_handles);
+        let selected_text = selected
+            .filter(|a| a.tool == Tool::Text)
+            .map(Annotation::bounds);
         let canvas = canvas(
             move |bounds, _, cx| {
                 cx.defer(move |cx| {
@@ -3063,6 +3180,18 @@ impl Render for EditorView {
                         }
                     }
                 }
+                if let Some(rect) = selected_text {
+                    let a = map(ImagePoint::new(rect.x, rect.y));
+                    let b = map(ImagePoint::new(rect.right(), rect.bottom()));
+                    let frame = Bounds::new(
+                        point(a.x.min(b.x), a.y.min(b.y)),
+                        size((a.x - b.x).abs(), (a.y - b.y).abs()),
+                    );
+                    window.paint_quad(
+                        outline(frame, rgb(design::IMAGE_FOCUS), BorderStyle::Solid)
+                            .border_widths(px(1.)),
+                    );
+                }
                 if !selected_handles.is_empty() {
                     for &(_, p) in &selected_handles {
                         let p = map(p);
@@ -3153,38 +3282,41 @@ impl Render for EditorView {
             )
             .children(self.cursor_indicator())
             .children(self.text_anchor.map(|p| {
-                let p = self.text_top_left(p);
-                let font = (self.width * 6. + 12.) * self.scale;
-                let line_height = px(font * 1.3);
                 let value = self.text.read(cx).value();
-                let mut text_font = w.text_style().font();
-                text_font.family = annotation_font_family().into();
-                let content_width = f32::from(
-                    w.text_system()
-                        .shape_line(
-                            value.clone(),
-                            px(font),
-                            &[TextRun {
-                                len: value.len(),
-                                font: text_font,
-                                ..Default::default()
-                            }],
-                            None,
-                        )
-                        .width,
-                );
+                let measured = self.inline_text_size(value.as_str(), self.width);
+                let p = self.inline_text_position(p, measured);
+                let font_size = px((self.width * 6. + 12.) * self.scale);
+                let line_height = measured.height * self.scale;
+                let outline_width = if value.is_empty() {
+                    px(16.)
+                } else {
+                    measured.width * self.scale
+                };
+                // GPUI reserves 10 logical pixels after the caret. That
+                // allowance belongs to the viewport, outside the selection box.
+                let viewport_width =
+                    outline_width.max(self.shaped_text_width(value.as_str(), font_size) + px(12.));
                 div()
                     .id("image-text-input")
                     .absolute()
                     .left(px(p.x * self.scale))
                     .top(px(p.y * self.scale))
-                    .w(px((content_width + 6.).max(16.)))
+                    .w(viewport_width)
                     .h(line_height)
-                    .font_family(annotation_font_family())
-                    .text_size(px(font))
-                    .line_height(line_height)
                     .bg(transparent_black())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .id("annotation-text-frame")
+                            .debug_selector(|| "annotation-text-frame".into())
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .w(outline_width)
+                            .h(line_height)
+                            .border_1()
+                            .border_color(rgb(design::IMAGE_FOCUS)),
+                    )
                     .child(Styled::h(
                         Input::new(&self.text)
                             .id("annotation-text-field")
@@ -3193,7 +3325,7 @@ impl Render for EditorView {
                             .bordered(false)
                             .p_0()
                             .font_family(annotation_font_family())
-                            .text_size(px(font))
+                            .text_size(font_size)
                             .line_height(line_height)
                             .text_color(rgba(u32::from_be_bytes(
                                 self.text_tool.text_ink(self.color),
@@ -3201,46 +3333,6 @@ impl Render for EditorView {
                         line_height,
                     ))
             }))
-            .when(self.text_anchor.is_some(), |d| {
-                let input = self.text.clone();
-                d.child(
-                    gpui_kit::canvas(
-                        move |_, _, _| (),
-                        move |_, _, w, cx| {
-                            if let Some(text_bounds) = text_frame_bounds(input.read(cx)) {
-                                w.paint_quad(
-                                    outline(
-                                        text_bounds,
-                                        rgb(design::IMAGE_FOCUS),
-                                        BorderStyle::Solid,
-                                    )
-                                    .border_widths(px(1.)),
-                                );
-                            }
-                            if input.read(cx).focus_handle(cx).is_focused(w)
-                                && let Some((bounds, _)) = input.read(cx).cursor_layout()
-                            {
-                                let origin = bounds.origin;
-                                let height = bounds.size.height.max(px(1.));
-                                w.paint_quad(fill(
-                                    Bounds::new(
-                                        origin - point(px(1.), px(0.)),
-                                        size(px(3.), height),
-                                    ),
-                                    rgb(0xffffff),
-                                ));
-                                w.paint_quad(fill(
-                                    Bounds::new(origin, size(px(1.), height)),
-                                    rgb(0x101010),
-                                ));
-                            }
-                        },
-                    )
-                    .absolute()
-                    .inset_0()
-                    .size_full(),
-                )
-            })
             .when(self.ocr_scanning, |d| {
                 let h = f32::from(self.view_size.height).max(1.);
                 d.child(
@@ -3305,15 +3397,6 @@ fn text_width(text: &str, font: f32) -> f32 {
         .map(|c| if c.is_ascii() { 0.7 } else { 1. })
         .sum::<f32>()
         * font
-}
-
-fn text_frame_bounds(input: &InputState) -> Option<Bounds<Pixels>> {
-    let content = input.input_bounds();
-    let caret = input.cursor_layout()?.0;
-    Some(Bounds::new(
-        point(content.left(), caret.top()),
-        size(content.size.width, caret.size.height),
-    ))
 }
 
 #[inline(never)]
@@ -4221,7 +4304,7 @@ mod tests {
             points: vec![ImagePoint::new(60., 106.), ImagePoint::new(250., 154.)],
             color: [170, 40, 21, 255],
             width: 4.,
-            text: "Simple Snip".into(),
+            text: "DeskFacet".into(),
             arrow_style: Default::default(),
             watermark: Default::default(),
         });
@@ -5292,10 +5375,10 @@ mod tests {
             w.simulate_next_frame(cx);
             let _ = w.draw(cx);
         });
+        let frame = visual.debug_bounds("annotation-text-frame").unwrap();
         cx.update(|cx| {
             let view = editor.read(cx);
             let input = view.text.read(cx);
-            let frame = super::text_frame_bounds(input).unwrap();
             let caret = input.cursor_layout().unwrap().0;
             assert!(
                 (frame.left() - click.x).abs() <= px(1.),
@@ -5346,7 +5429,7 @@ mod tests {
             );
         });
         cx.simulate_input(window, "hello");
-        cx.update(|cx| {
+        let caret = cx.update(|cx| {
             window
                 .update(cx, |_, w, cx| {
                     let _ = w.draw(cx);
@@ -5354,18 +5437,16 @@ mod tests {
                 .unwrap();
             assert_eq!(editor.read(cx).text.read(cx).value().as_str(), "hello");
             let v = editor.read(cx);
-            let input = v.text.read(cx);
-            let bounds = super::text_frame_bounds(input).unwrap();
-            let caret = input.cursor_layout().unwrap().0;
-            assert!(
-                caret.right() <= bounds.right() + px(1.),
-                "caret {caret:?} outside blue frame {bounds:?}"
-            );
-            assert!(
-                (caret.size.height - bounds.size.height).abs() <= px(1.),
-                "caret {caret:?} and blue frame {bounds:?} disagree"
-            );
+            v.text.read(cx).cursor_layout().unwrap().0
         });
+        let bounds = gpui_kit::VisualTestContext::from_window(window, cx)
+            .debug_bounds("annotation-text-frame")
+            .unwrap();
+        assert!(
+            caret.right() <= bounds.right() + px(1.),
+            "caret {caret:?} outside frame {bounds:?}"
+        );
+        assert!(caret.top() >= bounds.top() - px(1.) && caret.bottom() <= bounds.bottom() + px(1.));
         cx.simulate_keystrokes(window, "enter");
         cx.update(|cx| {
             let view = editor.read(cx);
@@ -5373,6 +5454,68 @@ mod tests {
             assert_eq!(view.doc.objects[0].text, "hello");
         });
     }
+    #[gpui_kit::test]
+    fn inline_text_keeps_its_first_glyph_and_committed_frame(cx: &mut TestAppContext) {
+        let (window, editor) = editor(cx);
+        cx.update(|cx| {
+            window
+                .update(cx, |_, w, cx| {
+                    editor.update(cx, |v, cx| {
+                        v.width = 8.;
+                        v.begin_text(ImagePoint::new(120., 100.), None, w, cx);
+                    });
+                    let _ = w.draw(cx);
+                    w.simulate_next_frame(cx);
+                    let _ = w.draw(cx);
+                })
+                .unwrap();
+        });
+        cx.simulate_input(window, "国");
+        let (input_offset, scale) = cx.update(|cx| {
+            window
+                .update(cx, |_, w, cx| {
+                    let _ = w.draw(cx);
+                })
+                .unwrap();
+            let view = editor.read(cx);
+            let input = view.text.read(cx);
+            (
+                input.prepaint_caret_geometry().unwrap().scroll_offset().x,
+                view.scale,
+            )
+        });
+        let frame = gpui_kit::VisualTestContext::from_window(window, cx)
+            .debug_bounds("annotation-text-frame")
+            .unwrap();
+        cx.simulate_input(window, "Wii");
+        cx.update(|cx| {
+            window
+                .update(cx, |_, w, cx| {
+                    let _ = w.draw(cx);
+                })
+                .unwrap();
+        });
+        let edited = gpui_kit::VisualTestContext::from_window(window, cx)
+            .debug_bounds("annotation-text-frame")
+            .unwrap();
+        cx.simulate_keystrokes(window, "enter");
+        cx.update(|cx| {
+            let view = editor.read(cx);
+            let text = &view.doc.objects[0];
+            assert_eq!(text.text, "国Wii");
+            let bounds = text.bounds();
+            let committed_origin = view.origin + point(px(bounds.x * scale), px(bounds.y * scale));
+            assert!(
+                input_offset >= px(-0.5)
+                    && (edited.origin.x - committed_origin.x).abs() <= px(1.)
+                    && (edited.origin.y - committed_origin.y).abs() <= px(1.)
+                    && (f32::from(edited.size.width) - bounds.width * scale).abs() <= 1.
+                    && (f32::from(edited.size.height) - bounds.height * scale).abs() <= 1.,
+                "first-glyph scroll {input_offset:?}, draft {frame:?} → {edited:?}, committed {bounds:?} at {scale}×",
+            );
+        });
+    }
+
     #[gpui_kit::test]
     fn inline_text_input_submits_at_image_point_and_edits_existing_text(cx: &mut TestAppContext) {
         let (window, editor) = editor(cx);

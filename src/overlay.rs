@@ -70,7 +70,7 @@ impl Overlay {
             cx,
             |window, cx| {
                 if crate::is_docs_demo() {
-                    window.set_window_title("Simple Snip · 区域截图");
+                    window.set_window_title("DeskFacet · 区域截图");
                 }
                 app::apply_style(
                     window,
@@ -122,6 +122,8 @@ impl Overlay {
                         matches!(
                             a.as_str(),
                             "annotation"
+                                | "text-entry"
+                                | "text-committed"
                                 | "ocr-result"
                                 | "ocr-preview"
                                 | "ocr-code"
@@ -145,6 +147,23 @@ impl Overlay {
                         if let Some(editor) = &v.editor {
                             editor.update(cx, |v, cx| {
                                 v.choose_tool(snip_core::annotation::Tool::Arrow, w, cx);
+                                #[cfg(debug_assertions)]
+                                if crate::is_docs_demo()
+                                    && std::env::args().any(|a| a == "annotation")
+                                {
+                                    v.fixture_annotation(cx);
+                                }
+                                #[cfg(debug_assertions)]
+                                if crate::is_docs_demo()
+                                    && let Some(commit) =
+                                        std::env::args().find_map(|arg| match arg.as_str() {
+                                            "text-entry" => Some(false),
+                                            "text-committed" => Some(true),
+                                            _ => None,
+                                        })
+                                {
+                                    v.fixture_inline_text(commit, w, cx);
+                                }
                                 if crate::is_docs_demo()
                                     && std::env::args().any(|a| a == "ocr-result")
                                 {

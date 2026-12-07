@@ -1,4 +1,4 @@
-# Simple Snip
+# DeskFacet 屏间
 <!-- impeccable:product-schema 1 -->
 
 ## Platform
@@ -17,4 +17,4 @@ User's brief is authoritative. Default global bindings are only F1 (capture) and
 Close preferences without quitting; access commands from tray/menu bar. Permission failures must leave manual workflows usable. Platform tests are independent.
 
 ## Open Decisions
-Name Simple Snip derives from repository (working name). Detailed visual choices are implementation decisions under the user's instruction to proceed immediately. No claims of release certification or unexecuted performance tests.
+The public product name is DeskFacet, with 屏间 used in Chinese branding. The original repository URL and installed macOS bundle identifier serve existing upgrades.

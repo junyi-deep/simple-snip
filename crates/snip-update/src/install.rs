@@ -97,7 +97,7 @@ pub fn prepare_install(package: &Path) -> Result<InstallPlan> {
 fn prepare_install_at(package: &Path, target: PathBuf, result: PathBuf) -> Result<InstallPlan> {
     let parent = target.parent().context("安装目录无效")?;
     let staging = tempfile::Builder::new()
-        .prefix(".simple-snip-update-")
+        .prefix(".deskfacet-update-")
         .tempdir_in(parent)
         .context("安装目录不可写，请将应用放到可写目录后升级")?;
     let root = staging.path().to_path_buf();
@@ -108,14 +108,17 @@ fn prepare_install_at(package: &Path, target: PathBuf, result: PathBuf) -> Resul
             package.extension().is_some_and(|e| e == "zip"),
             "升级包必须为 ZIP"
         );
-        let payload = root.join("simple-snip.exe");
+        let payload = root.join("deskfacet.exe");
         let script = format!(
             r#"& {{ param($Archive,$Output)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
 $zip=[IO.Compression.ZipFile]::OpenRead($Archive)
 try {{
- $entries=@($zip.Entries | Where-Object {{ $_.FullName -eq 'simple-snip.exe' -or $_.FullName.EndsWith('/simple-snip.exe') }})
+ $entries=@($zip.Entries | Where-Object {{ $_.Name -ieq 'DeskFacet.exe' }})
+ if ($entries.Count -eq 0) {{
+  $entries=@($zip.Entries | Where-Object {{ $_.Name -ieq 'simple-snip.exe' }})
+ }}
  if ($entries.Count -ne 1 -or $entries[0].Length -gt 268435456) {{ throw 'Invalid update executable' }}
  $inputStream=$entries[0].Open()
  $outputStream=[IO.File]::Open($Output,[IO.FileMode]::CreateNew)
@@ -155,7 +158,7 @@ try {{
                 .filter(|p| p.extension().is_some_and(|e| e == "app"))
                 .collect();
             ensure!(apps.len() == 1, "升级镜像必须包含一个应用包");
-            let payload = root.join("Simple Snip.app");
+            let payload = root.join("DeskFacet.app");
             checked(command("ditto").arg(&apps[0]).arg(&payload))?;
             checked(
                 command("/usr/bin/codesign")
@@ -167,7 +170,12 @@ try {{
                     ])
                     .arg(&payload),
             )?;
-            let bytes = std::fs::read(payload.join("Contents/MacOS/simple-snip"))?;
+            let executable = payload.join("Contents/MacOS/deskfacet");
+            let bytes = std::fs::read(if executable.is_file() {
+                executable
+            } else {
+                payload.join("Contents/MacOS/simple-snip")
+            })?;
             ensure!(
                 bytes.starts_with(&[0xcf, 0xfa, 0xed, 0xfe])
                     && bytes.get(4..8) == Some(&[12, 0, 0, 1]),
@@ -256,7 +264,7 @@ try {{
     };
     #[cfg(target_os = "macos")]
     let mut helper = command("/bin/sh")
-        .args(["-c", MACOS_INSTALLER, "simple-snip-updater"])
+        .args(["-c", MACOS_INSTALLER, "deskfacet-updater"])
         .arg(std::process::id().to_string())
         .arg(&plan.target)
         .arg(&plan.payload)
@@ -445,12 +453,12 @@ printf 'open %s %s\n' "$(cat "$1")" "$3" >> "$TEST_LOG"
                 "valid.zip"
             });
             let script = format!(
-                "Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem; $z=[IO.Compression.ZipFile]::Open({},[IO.Compression.ZipArchiveMode]::Create); try {{ [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,{},'app/simple-snip.exe') | Out-Null; {} }} finally {{ $z.Dispose() }}",
+                "Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem; $z=[IO.Compression.ZipFile]::Open({},[IO.Compression.ZipArchiveMode]::Create); try {{ [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,{},'app/deskfacet.exe') | Out-Null; {} }} finally {{ $z.Dispose() }}",
                 quote_ps(&archive.to_string_lossy()),
                 quote_ps(&source.to_string_lossy()),
                 if duplicate {
                     format!(
-                        "[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,{},'other/simple-snip.exe') | Out-Null",
+                        "[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,{},'other/deskfacet.exe') | Out-Null",
                         quote_ps(&source.to_string_lossy())
                     )
                 } else {

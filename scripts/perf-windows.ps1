@@ -1,5 +1,5 @@
 param(
-    [string]$Executable = "$PSScriptRoot/../target/release/simple-snip.exe",
+    [string]$Executable = "$PSScriptRoot/../target/release/deskfacet.exe",
     [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Label = 'local',
     [ValidateRange(512,16384)][int]$MemoryLimitMiB = 6144
 )
@@ -8,7 +8,7 @@ $exe = (Resolve-Path -LiteralPath $Executable).Path
 $folder = Join-Path $PSScriptRoot "../docs/verification/perf-$Label"
 New-Item -ItemType Directory -Force -Path $folder | Out-Null
 $folder = (Resolve-Path -LiteralPath $folder).Path
-$env:RUST_LOG = 'simple_snip=info,snip_platform=warn'
+$env:RUST_LOG = 'deskfacet=info,snip_platform=warn'
 $stdout = Join-Path $folder 'native.log'
 $stderr = Join-Path $folder 'stderr.log'
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1

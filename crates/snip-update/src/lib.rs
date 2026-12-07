@@ -52,7 +52,7 @@ pub fn validate_proxy(config: &UpdateConfig) -> Result<()> {
 fn client(config: &UpdateConfig, password: &str) -> Result<Client> {
     validate_proxy(config)?;
     let mut builder = Client::builder()
-        .user_agent("SimpleSnip-Updater")
+        .user_agent("DeskFacet-Updater")
         .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(180))
         .https_only(true)
@@ -319,14 +319,14 @@ mod tests {
         let mut r = release();
         for suffix in ["_unsigned", ""] {
             r.assets.push(Asset {
-                name: format!("SimpleSnip_0.0.2_macos-arm64{suffix}.dmg"),
+                name: format!("DeskFacet_0.0.2_macos-arm64{suffix}.dmg"),
                 browser_download_url: String::new(),
                 size: 10,
             });
         }
         assert_eq!(
             package(&r, "macos-arm64").unwrap().name,
-            "SimpleSnip_0.0.2_macos-arm64.dmg"
+            "DeskFacet_0.0.2_macos-arm64.dmg"
         );
     }
     #[test]

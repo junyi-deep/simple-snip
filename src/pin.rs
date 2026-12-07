@@ -230,7 +230,7 @@ impl PinView {
             },
             cx,
             |window, cx| {
-                window.set_window_title(&format!("Simple Snip · 贴图 {id}"));
+                window.set_window_title(&format!("DeskFacet · 贴图 {id}"));
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
                 app::apply_style(window, snip_platform::WindowStyle::default());

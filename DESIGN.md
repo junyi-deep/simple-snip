@@ -1,5 +1,5 @@
 ---
-name: Simple Snip
+name: DeskFacet
 description: Quiet native screenshot tools that keep the image dominant.
 colors:
   primary: "#171717"
@@ -54,13 +54,13 @@ components:
     width: "200px"
 ---
 
-# Design System: Simple Snip
+# Design System: DeskFacet
 
 ## Overview
 
 **Creative North Star: "The Quiet Native Workbench"**
 
-Simple Snip is a compact native desktop utility. Its visual character is practical, restrained, and precise: system typography, quiet preferences, familiar GPUI Kit controls, and image-first capture and pin surfaces. Controls support the image without turning annotation into a separate application frame.
+DeskFacet is a compact native desktop utility. Its visual character is practical, restrained, and precise: system typography, quiet preferences, familiar GPUI Kit controls, and image-first capture and pin surfaces. Controls support the image without turning annotation into a separate application frame.
 
 This document merges the existing design guidance with the confirmed 2026-10-25 correction and the current Rust implementation. It describes GPUI Kit (0.8.0) on Windows AMD64 and macOS ARM64. The North Star is descriptive shorthand for the incumbent system; it is not a new user-selected brand identity. After unlocking, macOS native checks verified inline rectangle/arrow annotation, undo/redo, toolbar below/inside placement, copy-to-pin, and finish/cancel focus recovery. Remaining tools, dark theme, small images and Windows still need acceptance; measurements remain source-observed unless explicitly verified.
 

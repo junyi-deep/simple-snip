@@ -15,7 +15,7 @@ pub fn configure_login_item(enabled: bool) -> Result<()> {
         NSBundle::mainBundle()
             .bundleIdentifier()
             .is_some_and(|id| id.to_string() == "dev.simplesnip.desktop"),
-        "请将 Simple Snip.app 放入「应用程序」，再设置开机自启动"
+        "请将 DeskFacet.app 放入「应用程序」，再设置开机自启动"
     );
     let class = AnyClass::get(c"SMAppService").context("系统登录项服务不可用")?;
     // SAFETY: Selectors and NSInteger status values are defined by SMAppService.h.
@@ -26,7 +26,7 @@ pub fn configure_login_item(enabled: bool) -> Result<()> {
             return Ok(());
         }
         if enabled && status == 2 {
-            anyhow::bail!("系统正在等待授权。请在「通用 → 登录项与扩展」中允许 Simple Snip");
+            anyhow::bail!("系统正在等待授权。请在「通用 → 登录项与扩展」中允许 DeskFacet");
         }
         let mut error: *mut NSError = null_mut();
         let out = &mut error as *mut *mut NSError;
@@ -37,7 +37,7 @@ pub fn configure_login_item(enabled: bool) -> Result<()> {
         };
         let current: isize = msg_send![&*service, status];
         if enabled && current == 2 {
-            anyhow::bail!("系统正在等待授权。请在「通用 → 登录项与扩展」中允许 Simple Snip");
+            anyhow::bail!("系统正在等待授权。请在「通用 → 登录项与扩展」中允许 DeskFacet");
         }
         ensure!(
             applied,

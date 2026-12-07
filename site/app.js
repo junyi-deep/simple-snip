@@ -1,103 +1,108 @@
 "use strict";
-const previews = {
-  capture: {
-    title: "区域截图 · 原位进入标注",
-    alt: "实际截图界面：框选区域和紧贴选区的标注工具栏",
-  },
-  pin: {
-    title: "独立贴图 · 资料留在手边",
-    alt: "实际贴图窗口与边框、阴影、另存为右键菜单",
-  },
-  annotation: {
-    title: "图片标注 · 让重点一目了然",
-    alt: "实际标注界面：在原图上绘制矩形和箭头",
-  },
-  "long-capture": {
-    title: "长截图 · 连续内容完整拼接",
-    alt: "实际拼接结果：四段连续内容组成的长截图",
-  },
-  gif: {
-    title: "GIF 录制 · 记录完整过程",
-    alt: "实际 GIF 录制界面：区域边框与录制控制栏",
-  },
-  trail: {
-    title: "鼠标拖尾 · 动画与配色随心选",
-    alt: "实际鼠标拖尾设置：四种动画、配色选择和效果预览",
-  },
-};
-const screenshot = (name) => `assets/screenshots/${name}.jpg`;
-document.querySelectorAll("[data-demo]").forEach((button) => {
-  button.addEventListener("click", () => {
-    const name = button.dataset.demo;
-    const preview = previews[name];
-    document
-      .querySelectorAll("[data-demo]")
-      .forEach((tab) =>
-        tab.setAttribute("aria-pressed", String(tab === button)),
-      );
-    const image = document.getElementById("showcase-image");
-    image.src = screenshot(name);
-    image.alt = preview.alt;
-    document.getElementById("showcase-label").textContent = preview.title;
-    document.getElementById("demo-note").textContent =
-      `${preview.title} · 实际应用界面`;
-  });
-});
-const dialog = document.querySelector(".image-dialog");
+
+const story = document.querySelector(".story");
+const stage = story.querySelector(".story-stage");
+const stageTitle = story.querySelector(".stage-caption span");
+const steps = Array.from(story.querySelectorAll(".step"));
+const desktopMotion = matchMedia("(min-width: 850px) and (min-height: 580px) and (prefers-reduced-motion: no-preference)");
+const hero = document.querySelector(".hero");
+let stageImages = [];
+let active = -1;
+let frame = 0;
+
+function updateScroll() {
+  frame = 0;
+  if (!desktopMotion.matches) return;
+
+  const heroBounds = hero.getBoundingClientRect();
+  if (heroBounds.bottom > 0 && heroBounds.top < innerHeight) {
+    const progress = Math.min(1, Math.max(0, -heroBounds.top / heroBounds.height));
+    hero.style.setProperty("--hero-scale", (1 + progress * 0.055).toFixed(4));
+  }
+
+  const storyBounds = story.getBoundingClientRect();
+  if (storyBounds.bottom < 0 || storyBounds.top > innerHeight) return;
+  const readingLine = innerHeight * 0.53;
+  const index = steps.findIndex((step) => step.getBoundingClientRect().bottom >= readingLine);
+  const next = index < 0 ? steps.length - 1 : index;
+  if (next === active) return;
+
+  stageImages[active]?.classList.remove("is-active");
+  stageImages[next].classList.add("is-active");
+  stageTitle.textContent = steps[next].querySelector(".feature-label").textContent;
+  active = next;
+}
+
+function scheduleScroll() {
+  if (!frame && desktopMotion.matches) frame = requestAnimationFrame(updateScroll);
+}
+
+function setMotion() {
+  const enabled = desktopMotion.matches;
+  if (enabled && !stageImages.length) {
+    stageImages = steps.map((step) => {
+      const image = step.querySelector("img").cloneNode();
+      image.alt = "";
+      image.decoding = "async";
+      stage.append(image);
+      return image;
+    });
+  }
+  document.documentElement.classList.toggle("story-ready", enabled);
+  if (enabled) scheduleScroll();
+  else hero.style.removeProperty("--hero-scale");
+}
+
+desktopMotion.addEventListener("change", setMotion);
+addEventListener("scroll", scheduleScroll, { passive: true });
+addEventListener("resize", scheduleScroll, { passive: true });
+setMotion();
+
+const dialog = document.querySelector(".preview-dialog");
+const dialogImage = dialog.querySelector("img");
 let returnFocus;
-document.querySelectorAll("[data-image]").forEach((button) => {
-  button.addEventListener("click", () => {
-    const name = button.dataset.image;
-    const image = document.getElementById("dialog-image");
-    image.src = screenshot(name);
-    image.alt = previews[name].alt;
-    document.getElementById("image-caption").textContent = previews[name].title;
-    returnFocus = button;
+document.querySelectorAll("[data-preview]").forEach((link) => {
+  link.addEventListener("click", (event) => {
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (typeof dialog.showModal !== "function") return;
+    event.preventDefault();
+    dialogImage.src = link.href;
+    dialogImage.alt = link.querySelector("img").alt;
+    dialog.querySelector("figcaption").textContent = dialogImage.alt;
+    returnFocus = link;
     dialog.showModal();
   });
 });
-document
-  .querySelector(".dialog-close")
-  .addEventListener("click", () => dialog.close());
+dialog.querySelector("button").addEventListener("click", () => dialog.close());
 dialog.addEventListener("click", (event) => {
-  const bounds = dialog.getBoundingClientRect();
-  if (
-    event.clientX < bounds.left ||
-    event.clientX > bounds.right ||
-    event.clientY < bounds.top ||
-    event.clientY > bounds.bottom
-  )
-    dialog.close();
+  if (event.target === dialog) dialog.close();
 });
-dialog.addEventListener("close", () =>
-  returnFocus?.focus({ preventScroll: true }),
-);
+dialog.addEventListener("close", () => returnFocus?.focus({ preventScroll: true }));
 
-// Release links remain usable when GitHub's public API is offline or rate-limited.
-fetch("https://api.github.com/repos/junyi-deep/simple-snip/releases/latest", {
-  signal: AbortSignal.timeout(4000),
-})
-  .then((response) => {
-    if (!response.ok) throw new Error("Release API unavailable");
-    return response.json();
-  })
+const repository = "junyi-deep/simple-snip";
+const api = `https://api.github.com/repos/${repository}/releases/latest`;
+const controller = new AbortController();
+const releaseTimeout = setTimeout(() => controller.abort(), 4000);
+
+fetch(api, { signal: controller.signal })
+  .then((response) => response.ok ? response.json() : null)
   .then((release) => {
-    if (!Array.isArray(release.assets)) return;
-    for (const [platform, ending] of [
-      ["windows", "_win-amd64_unsigned.zip"],
-      ["macos", "_macos-arm64_unsigned.dmg"],
-    ]) {
-      const asset = release.assets.find((asset) =>
-        asset.name?.endsWith(ending),
-      );
-      if (
-        asset?.browser_download_url?.startsWith(
-          "https://github.com/junyi-deep/simple-snip/releases/download/",
-        )
-      ) {
-        document.querySelector(`[data-platform="${platform}"]`).href =
-          asset.browser_download_url;
+    if (!Array.isArray(release?.assets)) return;
+    const targets = [
+      ["macos", "_macos-arm64", ".dmg"],
+      ["windows", "_win-amd64", ".zip"],
+    ];
+    for (const [platform, architecture, extension] of targets) {
+      const asset = ["", "_unsigned"]
+        .map((variant) => release.assets.find((candidate) =>
+          candidate.name?.endsWith(architecture + variant + extension)))
+        .find(Boolean);
+      const destination = asset?.browser_download_url;
+      if (typeof destination === "string" &&
+          destination.startsWith(`https://github.com/${repository}/releases/download/`)) {
+        document.querySelector(`[data-platform="${platform}"]`).href = destination;
       }
     }
   })
-  .catch(() => {});
+  .catch(() => {})
+  .finally(() => clearTimeout(releaseTimeout));

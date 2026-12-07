@@ -31,7 +31,8 @@ pub fn configure_login_item(enabled: bool) -> Result<()> {
     command.extend(executable.as_os_str().encode_wide());
     command.extend([b'"' as u16, 0]);
     let run = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-    let name = w!("Simple Snip");
+    let name = w!("DeskFacet");
+    let legacy_name = w!("Simple Snip");
     // SAFETY: The registered command uses the current user's Run key and a
     // NUL-terminated REG_SZ. Handles returned by RegOpenKeyExW are owned here.
     unsafe {
@@ -40,10 +41,12 @@ pub fn configure_login_item(enabled: bool) -> Result<()> {
             let status = RegOpenKeyExW(HKEY_CURRENT_USER, run, None, KEY_SET_VALUE, &mut key);
             if status != ERROR_FILE_NOT_FOUND {
                 status.ok()?;
-                let removed = RegDeleteValueW(key, name);
+                let removed = [name, legacy_name].map(|value| RegDeleteValueW(key, value));
                 let _ = RegCloseKey(key);
-                if removed != ERROR_FILE_NOT_FOUND {
-                    removed.ok()?;
+                for status in removed {
+                    if status != ERROR_FILE_NOT_FOUND {
+                        status.ok()?;
+                    }
                 }
             }
             return Ok(());
@@ -64,9 +67,7 @@ pub fn configure_login_item(enabled: bool) -> Result<()> {
             Some(current.as_mut_ptr().cast()),
             Some(&mut length),
         );
-        if status.is_ok() && current.get(..length as usize) == Some(bytes) {
-            return Ok(());
-        }
+        let unchanged = status.is_ok() && current.get(..length as usize) == Some(bytes);
         RegCreateKeyExW(
             HKEY_CURRENT_USER,
             run,
@@ -79,9 +80,20 @@ pub fn configure_login_item(enabled: bool) -> Result<()> {
             None,
         )
         .ok()?;
-        let applied = RegSetValueExW(key, name, None, REG_SZ, Some(bytes));
+        let applied = if unchanged {
+            Ok(())
+        } else {
+            RegSetValueExW(key, name, None, REG_SZ, Some(bytes)).ok()
+        };
+        let removed = applied
+            .as_ref()
+            .ok()
+            .map(|_| RegDeleteValueW(key, legacy_name));
         let _ = RegCloseKey(key);
-        applied.ok()?;
+        applied?;
+        if let Some(status) = removed.filter(|status| *status != ERROR_FILE_NOT_FOUND) {
+            status.ok()?;
+        }
     }
     Ok(())
 }

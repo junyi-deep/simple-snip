@@ -187,7 +187,7 @@ impl Settings {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Simple Snip · 偏好设置".into()),
+                    title: Some("DeskFacet · 偏好设置".into()),
                     ..Default::default()
                 }),
                 window_min_size: Some(size(px(720.), px(490.))),
@@ -1159,7 +1159,7 @@ impl Settings {
         let content = content.when(
             self.ime.position != IndicatorPosition::Pointer && !snip_platform::accessibility_permission(),
             |d| d.child(row(
-                "文本光标权限", "请允许当前安装的 Simple Snip。升级后若旧条目已开启但仍不可用，可移除后重新添加。",
+                "文本光标权限", "请允许当前安装的 DeskFacet。升级后若旧条目已开启但仍不可用，可移除后重新添加。",
                 Button::new("ime-accessibility-settings").small().outline().label("打开系统设置")
                     .on_click(|_, _, cx| {
                         cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
@@ -1453,7 +1453,7 @@ impl Render for Settings {
                                     .text_color(cx.theme().primary_foreground)
                                     .child(Icon::default().path("icons/frame.svg").size(px(15.))),
                             )
-                            .child("Simple Snip"),
+                            .child("DeskFacet"),
                     ),
             );
         for i in [0, 1, 2, 3, 4, 5, 6, 11, 7, 8, 9, 10] {
@@ -1575,7 +1575,7 @@ impl Render for Settings {
                     .child(
                         row(
                             "开机自启动",
-                            app::login_item_error(cx).unwrap_or("登录系统后启动 Simple Snip"),
+                            app::login_item_error(cx).unwrap_or("登录系统后启动 DeskFacet"),
                             div()
                                 .h_flex()
                                 .gap_2()
@@ -2224,7 +2224,7 @@ impl Render for Settings {
                         div()
                             .mt_3()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("关于 Simple Snip"),
+                            .child("关于 DeskFacet · 屏间"),
                     )
                     .child(crate::ui::detail(cx).child("开源许可 · Apache 2.0"));
             }

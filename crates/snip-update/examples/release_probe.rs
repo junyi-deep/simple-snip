@@ -6,7 +6,7 @@ fn main() -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("No public release"))?;
     println!("Release {} / {}", release.tag_name, snip_update::target());
     if std::env::args().any(|a| a == "--download") {
-        let directory = std::env::temp_dir().join("simple-snip-update-probe");
+        let directory = std::env::temp_dir().join("deskfacet-update-probe");
         let path = snip_update::download(&release, &config, "", &directory, |_, _| {})?;
         println!("Downloaded and SHA256 verified: {}", path.display());
     }

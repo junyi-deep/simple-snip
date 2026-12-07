@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedAt": "2026-10-25T08:27:48.494309+00:00",
-  "title": "Design System: Simple Snip",
+  "title": "Design System: DeskFacet",
   "extensions": {
     "colorMeta": {
       "primary": {
@@ -391,7 +391,7 @@
   ],
   "narrative": {
     "northStar": "The Quiet Native Workbench",
-    "overview": "Simple Snip is a compact native desktop utility. Its visual character is practical, restrained, and precise: system typography, quiet preferences, familiar GPUI Kit controls, and image-first capture and pin surfaces. Controls support the image without turning annotation into a separate application frame.\n\nThis document merges the existing design guidance with the confirmed 2026-10-25 correction and the current Rust implementation. It describes GPUI Kit (0.8.0) on Windows AMD64 and macOS ARM64. The North Star is descriptive shorthand for the incumbent system; it is not a new user-selected brand identity. After unlocking, macOS checks verified inline rectangle/arrow annotation, undo/redo, below/inside toolbar placement and finish/cancel focus recovery. Remaining tools, dark theme, small images and Windows still need acceptance. Measurements remain source-observed unless explicitly verified.",
+    "overview": "DeskFacet is a compact native desktop utility. Its visual character is practical, restrained, and precise: system typography, quiet preferences, familiar GPUI Kit controls, and image-first capture and pin surfaces. Controls support the image without turning annotation into a separate application frame.\n\nThis document merges the existing design guidance with the confirmed 2026-10-25 correction and the current Rust implementation. It describes GPUI Kit (0.8.0) on Windows AMD64 and macOS ARM64. The North Star is descriptive shorthand for the incumbent system; it is not a new user-selected brand identity. After unlocking, macOS checks verified inline rectangle/arrow annotation, undo/redo, below/inside toolbar placement and finish/cancel focus recovery. Remaining tools, dark theme, small images and Windows still need acceptance. Measurements remain source-observed unless explicitly verified.",
     "keyCharacteristics": [
       "Native system typography and semantic Kit theme colors.",
       "Compact independent geometric icons with names and tooltips.",

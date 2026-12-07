@@ -12,7 +12,7 @@ def visit(package):
     reachable.add(package)
     for dependency in nodes[package]['deps']:visit(dependency['pkg'])
 visit(data['resolve']['root'])
-parts=['Simple Snip third-party notices\nTarget: '+args.target+'\nGenerated from Cargo.lock; inspect licenses before formal distribution.\n']
+parts=['DeskFacet third-party notices\nTarget: '+args.target+'\nGenerated from Cargo.lock; inspect licenses before formal distribution.\n']
 for package in sorted(data['packages'],key=lambda p:(p['name'],p['version'])):
     if package['id'] not in reachable:continue
     parts.append('\n'+'='*72+'\n'+package['name']+' '+package['version']+'\nLicense: '+str(package.get('license'))+'\nSource: '+str(package.get('repository'))+'\n')

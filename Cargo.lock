@@ -1414,6 +1414,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "deskfacet"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "chrono",
+ "embed-resource",
+ "global-hotkey",
+ "gpui-kit",
+ "gpui-pre",
+ "gpui-tray",
+ "image",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "smol",
+ "snip-core",
+ "snip-platform",
+ "snip-update",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+ "tree-sitter",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6868,32 +6894,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "simple-snip"
-version = "0.0.35"
-dependencies = [
- "anyhow",
- "async-channel",
- "chrono",
- "embed-resource",
- "global-hotkey",
- "gpui-kit",
- "gpui-pre",
- "gpui-tray",
- "image",
- "raw-window-handle",
- "serde",
- "serde_json",
- "smol",
- "snip-core",
- "snip-platform",
- "snip-update",
- "tempfile",
- "tracing",
- "tracing-subscriber",
- "tree-sitter",
-]
-
-[[package]]
 name = "simplecss"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6977,7 +6977,7 @@ dependencies = [
 
 [[package]]
 name = "snip-core"
-version = "0.0.35"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -6995,7 +6995,7 @@ dependencies = [
 
 [[package]]
 name = "snip-platform"
-version = "0.0.35"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -7020,7 +7020,7 @@ dependencies = [
 
 [[package]]
 name = "snip-update"
-version = "0.0.35"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "reqwest",

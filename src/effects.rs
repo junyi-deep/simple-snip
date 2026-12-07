@@ -277,12 +277,19 @@ fn trail_canvas(trail: &Trail, time: f64, config: TrailConfig) -> impl IntoEleme
     let life = trail.lifetime;
     let width = config.width;
     let palette = config.palette();
+    let is_ribbon = config.animation == TrailAnimation::Ribbon;
     canvas(
         move |_, _, _| (),
         move |bounds, _, window, _| {
             let color = |time_at: f64, opacity: f32| {
                 let fade = (1. - (time - time_at) / life).clamp(0., 1.) as f32;
-                let [r, g, b, alpha] = palette(1. - fade);
+                let phase = 1. - fade;
+                let [r, g, b, alpha] = palette(if is_ribbon { phase / 0.85 } else { phase });
+                let fade = if is_ribbon {
+                    fade.sqrt() * fade.sqrt().sqrt()
+                } else {
+                    fade
+                };
                 rgba(
                     ((r as u32) << 24)
                         | ((g as u32) << 16)
@@ -339,26 +346,44 @@ fn trail_canvas(trail: &Trail, time: f64, config: TrailConfig) -> impl IntoEleme
                 }
                 return;
             }
+            let soft_ribbon: &[(f32, f32)] = &[(2.4, 0.06), (1.55, 0.14), (1., 0.78)];
+            let layers = if is_ribbon {
+                soft_ribbon
+            } else {
+                &[(2., 0.08), (1., 0.8)]
+            };
+            let head = ribbon.last();
+            let half_width = |p: &snip_core::trail::RibbonPoint| {
+                let fade = (1. - (time - p.time) / life).clamp(0., 1.) as f32;
+                let fade = match config.animation {
+                    TrailAnimation::Comet => fade * fade,
+                    TrailAnimation::Ribbon => fade.sqrt(),
+                    _ => fade,
+                };
+                let tip = head
+                    .filter(|head| is_ribbon && head.time - p.time < 0.02)
+                    .map_or(1., |head| {
+                        let distance = (head.point.x - p.point.x).hypot(head.point.y - p.point.y);
+                        (distance / (width * 0.66)).clamp(0., 1.).sqrt()
+                    });
+                width * fade * tip / 2.
+            };
             for pair in ribbon.windows(2) {
-                for (thickness, opacity) in [(width * 2., 0.08), (width, 0.8)] {
-                    let edge = |p: &snip_core::trail::RibbonPoint, sign: f32| {
-                        let fade = (1. - (time - p.time) / life).clamp(0., 1.) as f32;
-                        let fade = if config.animation == TrailAnimation::Comet {
-                            fade * fade
-                        } else {
-                            fade
-                        };
-                        bounds.origin
-                            + point(
-                                px(p.point.x + p.normal.x * sign * thickness * fade / 2.),
-                                px(p.point.y + p.normal.y * sign * thickness * fade / 2.),
-                            )
+                let widths = [half_width(&pair[0]), half_width(&pair[1])];
+                for &(scale, opacity) in layers {
+                    let edge = |index: usize, sign: f32| {
+                        let p = pair[index];
+                        let offset = widths[index] * scale * sign;
+                        at(ImagePoint::new(
+                            p.point.x + p.normal.x * offset,
+                            p.point.y + p.normal.y * offset,
+                        ))
                     };
                     let mut path = PathBuilder::fill();
-                    path.move_to(edge(&pair[0], 1.));
-                    path.line_to(edge(&pair[1], 1.));
-                    path.line_to(edge(&pair[1], -1.));
-                    path.line_to(edge(&pair[0], -1.));
+                    path.move_to(edge(0, 1.));
+                    path.line_to(edge(1, 1.));
+                    path.line_to(edge(1, -1.));
+                    path.line_to(edge(0, -1.));
                     path.close();
                     if let Ok(path) = path.build() {
                         let gradient = ribbon_gradient(

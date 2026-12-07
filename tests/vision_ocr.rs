@@ -17,7 +17,7 @@ fn vision_worker_recognizes_the_bundled_fixture_with_each_preset() {
     let source = image::load_from_memory(include_bytes!("fixtures/ocr-bilingual.png"))
         .unwrap()
         .into_rgba8();
-    let executable = Path::new(env!("CARGO_BIN_EXE_simple-snip"));
+    let executable = Path::new(env!("CARGO_BIN_EXE_deskfacet"));
     for mode in 0..3 {
         let preset = OcrConfig::preset(mode);
         let recognized = ocr_worker::recognize(
@@ -70,7 +70,7 @@ fn vision_worker_recognizes_a_dense_code_image_in_precise_mode() {
     preset.auto_language = false;
     let start = Instant::now();
     let ocr_worker::Recognition { result, notice } = ocr_worker::recognize(
-        Path::new(env!("CARGO_BIN_EXE_simple-snip")),
+        Path::new(env!("CARGO_BIN_EXE_deskfacet")),
         &image,
         &preset,
         &Cancellation::default(),

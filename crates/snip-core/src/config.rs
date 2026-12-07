@@ -127,9 +127,9 @@ pub enum TrailAnimation {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrailColorMode {
-    #[default]
     Rainbow,
     Solid,
+    #[default]
     Gradient,
 }
 impl Default for TrailConfig {
@@ -141,9 +141,9 @@ impl Default for TrailConfig {
             lifetime_ms: 300,
             fps: 60,
             animation: TrailAnimation::Ribbon,
-            color_mode: TrailColorMode::Rainbow,
-            primary_color: "#38BDF8".into(),
-            secondary_color: "#FF5A8A".into(),
+            color_mode: TrailColorMode::default(),
+            primary_color: "#62B3FF".into(),
+            secondary_color: "#F89CCB".into(),
         }
     }
 }
@@ -195,7 +195,7 @@ impl Default for Config {
             theme: "system".into(),
             save_directory: dirs::picture_dir()
                 .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
-                .join("Simple Snip"),
+                .join("DeskFacet"),
             format: "png".into(),
             history_limit: 100,
             hotkeys: BTreeMap::from([
@@ -213,10 +213,18 @@ impl Default for Config {
 }
 impl Config {
     pub fn path() -> PathBuf {
-        dirs::config_dir()
-            .expect("user configuration directory")
-            .join("Simple Snip")
-            .join("config.toml")
+        Self::path_in(&dirs::config_dir().expect("user configuration directory"))
+    }
+
+    fn path_in(root: &Path) -> PathBuf {
+        let current = root.join("DeskFacet");
+        let legacy = root.join("Simple Snip");
+        // Older installations share this directory for preferences, history and
+        // the instance lock. Keep all three together through an in-place update.
+        if !current.is_dir() && legacy.is_dir() {
+            return legacy.join("config.toml");
+        }
+        current.join("config.toml")
     }
     pub fn validate(&self) -> Result<()> {
         self.ocr.validate()?;
@@ -312,9 +320,9 @@ mod tests {
     fn login_defaults_on_and_indicator_settings_round_trip() {
         let mut config: Config = toml::from_str("version = 1\n").unwrap();
         assert!(config.launch_at_login);
-        assert!(!config.ime.enabled);
+        assert!(config.ime.enabled);
         config.launch_at_login = false;
-        config.ime.enabled = true;
+        config.ime.enabled = false;
         config.ime.position = crate::ime::IndicatorPosition::Pointer;
         config.ime.diameter = 12;
         config.ime.colors[1] = "#78C98FFF".into();
@@ -338,11 +346,13 @@ mod tests {
         assert!(!Config::load(&path).0.gif.show_cursor);
     }
     #[test]
-    fn trail_styles_and_rgba_palettes_roundtrip_without_changing_legacy_defaults() {
+    fn trail_styles_default_to_soft_ribbon_and_preserve_saved_palette() {
         let mut c: Config =
             toml::from_str("version=1\n[trail]\nwidth=9\nlifetime_ms=300\n").unwrap();
         assert_eq!(c.trail.animation, TrailAnimation::Ribbon);
-        assert_eq!(c.trail.color_mode, TrailColorMode::Rainbow);
+        assert_eq!(c.trail.color_mode, TrailColorMode::Gradient);
+        assert_eq!(c.trail.color_at(0.), [98, 179, 255, 255]);
+        assert_eq!(c.trail.color_at(1.), [248, 156, 203, 255]);
         c.trail.animation = TrailAnimation::Particles;
         c.trail.color_mode = TrailColorMode::Gradient;
         c.trail.primary_color = "#FF000080".into();
@@ -361,6 +371,22 @@ mod tests {
         assert_eq!(c.trail.color_at(0.), c.trail.color_at(0.75));
         c.trail.primary_color = "#oops".into();
         assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn fresh_and_existing_installations_use_their_own_config_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let current = root.path().join("DeskFacet/config.toml");
+        let legacy = root.path().join("Simple Snip/config.toml");
+        assert_eq!(Config::path_in(root.path()), current);
+        let mut settings = Config::default();
+        settings.ime.enabled = false;
+        settings.trail.enabled = false;
+        settings.save(&legacy).unwrap();
+        assert_eq!(Config::path_in(root.path()), legacy);
+        assert_eq!(Config::load(&Config::path_in(root.path())).0, settings);
+        Config::default().save(&current).unwrap();
+        assert_eq!(Config::path_in(root.path()), current);
     }
     #[test]
     fn trail_sharing_defaults_on_for_old_configs_and_preserves_opt_out() {

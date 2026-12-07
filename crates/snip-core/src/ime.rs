@@ -33,7 +33,7 @@ pub struct IndicatorConfig {
 impl Default for IndicatorConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             position: IndicatorPosition::default(),
             diameter: 5,
             offset_x: 0,

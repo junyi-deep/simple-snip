@@ -13,6 +13,6 @@ fn main() -> anyhow::Result<()> {
         })
     });
     snip_platform::NativeClipboard.write_image(&image)?;
-    println!("Synthetic 640x400 RGBA fixture copied; press F3 in Simple Snip.");
+    println!("Synthetic 640x400 RGBA fixture copied; press F3 in DeskFacet.");
     Ok(())
 }

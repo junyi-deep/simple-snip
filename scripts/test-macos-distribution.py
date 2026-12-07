@@ -32,7 +32,7 @@ class DistributionTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='snip distribution ')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.bundle = self.root / 'Simple Snip.app'
+        self.bundle = self.root / 'DeskFacet.app'
         self.bundle.mkdir()
         self.output = self.root / 'packages'
         self.bin = self.root / 'bin'
@@ -43,9 +43,9 @@ class DistributionTests(unittest.TestCase):
             path.chmod(0o755)
         self.log = self.root / 'commands.jsonl'
         self.env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}',
-                        COMMAND_LOG=str(self.log), SIMPLE_SNIP_SIGN_IDENTITY='Developer ID Application: Test (TEAM)',
-                        SIMPLE_SNIP_NOTARY_PROFILE='test-profile')
-        self.env.pop('SIMPLE_SNIP_KEYCHAIN', None)
+                        COMMAND_LOG=str(self.log), DESKFACET_SIGN_IDENTITY='Developer ID Application: Test (TEAM)',
+                        DESKFACET_NOTARY_PROFILE='test-profile')
+        self.env.pop('DESKFACET_KEYCHAIN', None)
 
     def run_script(self):
         return subprocess.run(['bash', str(SCRIPT), str(self.bundle), '0.0.13', str(self.output)],
@@ -69,8 +69,8 @@ class DistributionTests(unittest.TestCase):
         self.assertLess(staple_app, archives[1])
         self.assertEqual(sum(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in commands), 2)
         self.assertEqual(sum(c[0] == 'spctl' for c in commands), 2)
-        self.assertTrue((self.output / 'SimpleSnip_0.0.13_macos-arm64.zip').exists())
-        self.assertTrue((self.output / 'SimpleSnip_0.0.13_macos-arm64.dmg').exists())
+        self.assertTrue((self.output / 'DeskFacet_0.0.13_macos-arm64.zip').exists())
+        self.assertTrue((self.output / 'DeskFacet_0.0.13_macos-arm64.dmg').exists())
 
     def test_rejected_app_never_reaches_stapling_or_publishes(self):
         self.env['FAKE_REJECT_NUMBER'] = '1'
@@ -95,7 +95,7 @@ class DistributionTests(unittest.TestCase):
         self.assertFalse(any(c[:2] == ['xcrun', 'notarytool'] for c in self.commands()))
 
     def test_missing_notarization_credentials_fail_before_signing(self):
-        self.env.pop('SIMPLE_SNIP_NOTARY_PROFILE')
+        self.env.pop('DESKFACET_NOTARY_PROFILE')
         self.assertNotEqual(self.run_script().returncode, 0)
         self.assertFalse(self.log.exists())
 

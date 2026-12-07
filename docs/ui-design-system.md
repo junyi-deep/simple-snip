@@ -1,4 +1,4 @@
-# Simple Snip 原生设计系统
+# DeskFacet 原生设计系统
 
 使用冷调灰、蓝色和系统字体。设计取值 `DESIGN_VARIANCE: 5`、`MOTION_INTENSITY: 2`、`VISUAL_DENSITY: 6`。应用内渲染采用 GPUI；系统托盘、权限、文件选择保持系统外观。应用图标不变。
 
