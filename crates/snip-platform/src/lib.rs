@@ -16,8 +16,8 @@ pub use desktop_macos::*;
 mod input_indicator_macos;
 #[cfg(target_os = "macos")]
 pub use input_indicator_macos::{
-    InputModeReader, MacCaretPosition, MacCaretReader, MacInputMode, foreground_application_pid,
-    indicator_display_at,
+    InputModeReader, MacCaretPosition, MacCaretReader, MacInputMode, caps_lock_active,
+    foreground_application_pid, indicator_display_at,
 };
 #[cfg(target_os = "macos")]
 #[path = "macos/wind_input.rs"]

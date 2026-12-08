@@ -2,7 +2,7 @@ use crate::app::{self, Runtime};
 use gpui_kit::{prelude::*, *};
 use snip_core::{
     geometry::Point as DesktopPoint,
-    ime::{IndicatorConfig, IndicatorPosition},
+    ime::{IndicatorConfig, IndicatorPosition, IndicatorShape},
 };
 use std::time::{Duration, Instant};
 
@@ -285,6 +285,7 @@ impl Global for Indicator {}
 struct Appearance {
     color: u32,
     diameter: u8,
+    shape: IndicatorShape,
 }
 
 struct Badge {
@@ -343,7 +344,8 @@ pub fn sync(cx: &mut App) {
                     let pointer = (config.position != IndicatorPosition::CaretOnly)
                         .then(|| snip_platform::cursor_position().ok())
                         .flatten();
-                    let sample = (mode, caret, pointer);
+                    let caps_lock = snip_platform::caps_lock_active();
+                    let sample = (mode, caps_lock, caret, pointer);
                     #[cfg(target_os = "windows")]
                     let refresh_layer = pointer.is_some()
                         && last_present
@@ -358,7 +360,7 @@ pub fn sync(cx: &mut App) {
                     {
                         last_present = Some(Instant::now());
                     }
-                    present(&config, &mode, caret, pointer, cx);
+                    present(&config, &mode, caps_lock, caret, pointer, cx);
                 } else {
                     last_sample = None;
                     hide(cx);
@@ -454,6 +456,7 @@ fn open(appearance: Appearance, cx: &mut App) -> anyhow::Result<(AnyWindowHandle
 fn present(
     config: &IndicatorConfig,
     mode: &snip_platform::InputMode,
+    caps_lock: bool,
     caret: Option<CaretPosition>,
     pointer: Option<DesktopPoint>,
     cx: &mut App,
@@ -492,6 +495,7 @@ fn present(
     let appearance = Appearance {
         color,
         diameter: config.diameter,
+        shape: config.shape(caps_lock),
     };
     let Some((handle, view)) = cx.global::<Indicator>().popup.clone() else {
         match open(appearance, cx) {
@@ -590,18 +594,55 @@ fn present(
     });
 }
 
-pub fn dot(color: u32, diameter: u8) -> Div {
-    div()
-        .size(px(f32::from(diameter)))
-        .flex_shrink_0()
-        .rounded_full()
-        .bg(rgba(color))
+pub fn dot(shape: IndicatorShape, color: Hsla, diameter: u8) -> Div {
+    use IndicatorShape::*;
+
+    let side = f32::from(diameter);
+    let dot = div().size(px(side)).flex_shrink_0();
+    match shape {
+        Circle => dot.rounded_full().bg(color),
+        HollowCircle => dot.rounded_full().border_1().border_color(color),
+        Square => dot.bg(color),
+        HollowSquare => dot.border_1().border_color(color),
+        TriangleUp | HollowTriangleUp | TriangleDown | HollowTriangleDown => {
+            let down = matches!(shape, TriangleDown | HollowTriangleDown);
+            let hollow = matches!(shape, HollowTriangleUp | HollowTriangleDown);
+            dot.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, w, _| {
+                        let mut path = PathBuilder::fill();
+                        // The inner contour cuts out the center with the even-odd fill rule.
+                        let scales = if hollow { &[1., 0.55][..] } else { &[1.][..] };
+                        for &scale in scales {
+                            let vertex = |x: f32, y: f32| {
+                                let x = 0.5 + (x - 0.5) * scale;
+                                let y = 2. / 3. + (y - 2. / 3.) * scale;
+                                let y = if down { 1. - y } else { y };
+                                bounds.origin + point(px(x * side), px(y * side))
+                            };
+                            path.move_to(vertex(0.5, 0.));
+                            path.line_to(vertex(1., 1.));
+                            path.line_to(vertex(0., 1.));
+                            path.close();
+                        }
+                        if let Ok(path) = path.build() {
+                            w.paint_path(path, color);
+                        }
+                    },
+                )
+                .size_full(),
+            )
+        }
+    }
 }
 
 impl Render for Badge {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let a = &self.appearance;
-        div().size_full().child(dot(a.color, a.diameter))
+        div()
+            .size_full()
+            .child(dot(a.shape, rgba(a.color).into(), a.diameter))
     }
 }
 

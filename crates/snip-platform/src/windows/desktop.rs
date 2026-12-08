@@ -17,13 +17,18 @@ use windows::{
         UI::{
             Input::{
                 Ime::{IME_CMODE_NATIVE, ImmGetDefaultIMEWnd, ImmIsIME},
-                KeyboardAndMouse::{GetKeyboardLayout, HKL},
+                KeyboardAndMouse::{GetKeyState, GetKeyboardLayout, HKL, VK_CAPITAL},
             },
             WindowsAndMessaging::*,
         },
     },
     core::{PCWSTR, w},
 };
+
+pub fn caps_lock_active() -> bool {
+    // SAFETY: GetKeyState accepts a virtual key code. Bit 0 is its toggle state.
+    unsafe { GetKeyState(i32::from(VK_CAPITAL.0)) & 1 != 0 }
+}
 
 pub fn configure_login_item(enabled: bool) -> Result<()> {
     let executable = std::env::current_exe()?;

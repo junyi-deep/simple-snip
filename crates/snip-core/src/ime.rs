@@ -17,12 +17,27 @@ pub enum IndicatorPosition {
     Pointer,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IndicatorShape {
+    Circle,
+    HollowCircle,
+    Square,
+    HollowSquare,
+    TriangleUp,
+    HollowTriangleUp,
+    TriangleDown,
+    HollowTriangleDown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IndicatorConfig {
     pub enabled: bool,
     pub position: IndicatorPosition,
     pub diameter: u8,
+    pub lowercase_shape: IndicatorShape,
+    pub uppercase_shape: IndicatorShape,
     pub offset_x: i16,
     pub offset_y: i16,
     pub refresh_hz: Option<u16>,
@@ -36,6 +51,8 @@ impl Default for IndicatorConfig {
             enabled: true,
             position: IndicatorPosition::default(),
             diameter: 5,
+            lowercase_shape: IndicatorShape::Circle,
+            uppercase_shape: IndicatorShape::TriangleUp,
             offset_x: 0,
             offset_y: 0,
             refresh_hz: None,
@@ -85,6 +102,14 @@ impl IndicatorConfig {
             _ => return None,
         };
         parse_color(&self.colors[index]).ok()
+    }
+
+    pub fn shape(&self, caps_lock: bool) -> IndicatorShape {
+        if caps_lock {
+            self.uppercase_shape
+        } else {
+            self.lowercase_shape
+        }
     }
 
     pub fn anchor(&self, caret: Option<Point>, pointer: Option<Point>) -> Option<(Point, bool)> {
@@ -286,6 +311,40 @@ mod tests {
         let restored: IndicatorConfig =
             toml::from_str(&toml::to_string(&changed).unwrap()).unwrap();
         assert_eq!(restored, changed);
+    }
+
+    #[test]
+    fn indicator_shapes_default_and_round_trip_independently() {
+        use IndicatorShape::*;
+
+        let legacy: IndicatorConfig =
+            toml::from_str("diameter = 9\ncolors = ['#123456', '#AABBCC']").unwrap();
+        assert_eq!(legacy.shape(false), Circle);
+        assert_eq!(legacy.shape(true), TriangleUp);
+        assert_eq!(legacy.color("en"), Some(0x123456ff));
+        assert_eq!(legacy.color("zh"), Some(0xaabbccff));
+
+        for (lowercase_shape, uppercase_shape) in [
+            (Circle, HollowCircle),
+            (Square, HollowSquare),
+            (TriangleUp, HollowTriangleUp),
+            (TriangleDown, HollowTriangleDown),
+        ] {
+            let changed = IndicatorConfig {
+                lowercase_shape,
+                uppercase_shape,
+                ..legacy.clone()
+            };
+            let restored: IndicatorConfig =
+                toml::from_str(&toml::to_string(&changed).unwrap()).unwrap();
+            assert_eq!(restored, changed);
+            assert_eq!(restored.shape(false), lowercase_shape);
+            assert_eq!(restored.shape(true), uppercase_shape);
+        }
+
+        let partial: IndicatorConfig = toml::from_str("uppercase_shape = 'hollow_square'").unwrap();
+        assert_eq!(partial.shape(false), Circle);
+        assert_eq!(partial.shape(true), HollowSquare);
     }
 
     #[test]

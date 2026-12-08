@@ -18,7 +18,8 @@ use snip_core::config::{
     Config, ProxyMode, TrailAnimation, TrailColorMode, TrailConfig, UpdateConfig,
 };
 use snip_core::ime::{
-    IndicatorConfig, IndicatorPosition, MAX_OFFSET, MAX_REFRESH_HZ, MIN_REFRESH_HZ, parse_color,
+    IndicatorConfig, IndicatorPosition, IndicatorShape, MAX_OFFSET, MAX_REFRESH_HZ, MIN_REFRESH_HZ,
+    parse_color,
 };
 
 const SECTION_ICONS: [&str; 12] = [
@@ -47,6 +48,16 @@ fn tracking_slider(slider: &Entity<SliderState>, label: &str, value: String) -> 
                 .accessibility_label(label.to_owned()),
         )
         .child(div().w(px(56.)).text_right().child(value))
+}
+
+fn ime_shape_option(shape: IndicatorShape, label: &'static str, cx: &App) -> Div {
+    div()
+        .h_flex()
+        .items_center()
+        .gap_2()
+        .w(px(118.))
+        .child(crate::ime_indicator::dot(shape, cx.theme().foreground, 14))
+        .child(label)
 }
 
 fn picker_hex(picker: &Entity<ColorPickerState>, cx: &App) -> String {
@@ -1015,8 +1026,62 @@ impl Settings {
         }
     }
 
+    fn ime_shape_selector(
+        &self,
+        caps_lock: bool,
+        title: &'static str,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        use IndicatorShape::*;
+        use menu::{DropdownMenu, PopupMenuItem};
+
+        let options = [
+            (Circle, "圆形"),
+            (HollowCircle, "空心圆形"),
+            (Square, "正方形"),
+            (HollowSquare, "空心正方形"),
+            (TriangleUp, "向上三角形"),
+            (HollowTriangleUp, "空心向上三角形"),
+            (TriangleDown, "向下三角形"),
+            (HollowTriangleDown, "空心向下三角形"),
+        ];
+        let selected = self.ime.shape(caps_lock);
+        let label = options
+            .iter()
+            .find_map(|&(shape, label)| (shape == selected).then_some(label))
+            .expect("every indicator shape has a menu option");
+        let settings = cx.entity().downgrade();
+        Button::new(title)
+            .small()
+            .child(ime_shape_option(selected, label, cx))
+            .child(glyph("chevron-down", 12.))
+            .accessibility_label(format!("{title}，当前为{label}"))
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = menu.check_side(Side::Right);
+                for (shape, label) in options {
+                    let settings = settings.clone();
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, cx| ime_shape_option(shape, label, cx))
+                            .checked(shape == selected)
+                            .on_click(move |_, _, cx| {
+                                let _ = settings.update(cx, |v, cx| {
+                                    if caps_lock {
+                                        v.ime.uppercase_shape = shape;
+                                    } else {
+                                        v.ime.lowercase_shape = shape;
+                                    }
+                                    v.save(cx);
+                                });
+                            }),
+                    );
+                }
+                menu
+            })
+    }
+
     fn ime_settings(&self, cx: &Context<Self>) -> impl IntoElement {
         let color = picker_hex(&self.ime_colors[0], cx);
+        let preview_color = rgba(parse_color(&color).unwrap_or(0x36a9efff)).into();
         let positions = [
             (IndicatorPosition::CaretOrPointer, "优先文本光标"),
             (IndicatorPosition::CaretOnly, "仅文本光标"),
@@ -1125,10 +1190,21 @@ impl Settings {
                                 .text_right()
                                 .child(self.ime.diameter.to_string()),
                         )
-                        .child(crate::ime_indicator::dot(
-                            parse_color(&color).unwrap_or(0x36a9efff),
-                            self.ime.diameter,
+                        .children([self.ime.lowercase_shape, self.ime.uppercase_shape].map(
+                            |shape| {
+                                crate::ime_indicator::dot(shape, preview_color, self.ime.diameter)
+                            },
                         )),
+                ))
+                .child(row(
+                    "小写形状",
+                    "关闭大写锁定时使用",
+                    self.ime_shape_selector(false, "小写形状", cx),
+                ))
+                .child(row(
+                    "大写形状",
+                    "开启大写锁定时使用",
+                    self.ime_shape_selector(true, "大写形状", cx),
                 ))
                 .child(
                     row(

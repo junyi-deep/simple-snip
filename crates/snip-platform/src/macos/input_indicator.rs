@@ -6,7 +6,9 @@ use objc2_core_foundation::{
     CFNotificationSuspensionBehavior, CFRange, CFRetained, CFString, CFType, CFTypeID, CGPoint,
     CGRect, CGSize,
 };
-use objc2_core_graphics::{CGDisplayBounds, CGGetDisplaysWithPoint};
+use objc2_core_graphics::{
+    CGDisplayBounds, CGEventFlags, CGEventSource, CGEventSourceStateID, CGGetDisplaysWithPoint,
+};
 use snip_core::geometry::{Point, Rect};
 use std::{
     collections::HashSet,
@@ -93,6 +95,11 @@ pub fn foreground_application_pid() -> Option<i32> {
     NSWorkspace::sharedWorkspace()
         .frontmostApplication()
         .map(|app| app.processIdentifier())
+}
+
+pub fn caps_lock_active() -> bool {
+    CGEventSource::flags_state(CGEventSourceStateID::CombinedSessionState)
+        .contains(CGEventFlags::MaskAlphaShift)
 }
 
 pub fn indicator_display_at(point: Point) -> Option<Rect> {
