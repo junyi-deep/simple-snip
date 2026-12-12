@@ -5,7 +5,7 @@ use gpui_kit::{
     component::{
         button::*,
         color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
-        input::{Editor, EditorState, Input, InputEvent, InputState},
+        input::{Editor, EditorState, Input, InputEvent, InputState, TextareaState},
         menu::*,
         slider::{Slider, SliderEvent, SliderState, SliderValue},
         *,
@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use image::RgbaImage;
 use snip_core::{
-    annotation::{Annotation, ArrowStyle, Document, Tool},
+    annotation::{Annotation, ArrowStyle, Document, TEXT_LINE_HEIGHT, Tool},
     editor_preferences::{EditorPreferences, OcrLanguage},
     geometry::{ImageTransform, Point as ImagePoint, Rect, SelectionHandle, resize_selection},
     ocr::{Cancellation, OcrResult},
@@ -244,7 +244,7 @@ pub struct EditorView {
     view_size: gpui_kit::Size<Pixels>,
     desktop_origin: Point<Pixels>,
     focus: FocusHandle,
-    text: Entity<InputState>,
+    text: Entity<TextareaState>,
     message: String,
     toast_last: String,
     toast_visible: bool,
@@ -297,7 +297,7 @@ impl EditorView {
         let style = preferences.style(initial_tool);
         let focus = cx.focus_handle();
         focus.focus(w, cx);
-        let text = cx.new(|cx| InputState::new(w, cx));
+        let text = cx.new(|cx| TextareaState::new(w, cx).soft_wrap(false));
         let watermark_input = cx.new(|cx| InputState::new(w, cx).placeholder("输入文字水印"));
         let watermark_subscription = cx.subscribe(&watermark_input, |v, field, event, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
@@ -319,16 +319,8 @@ impl EditorView {
                 SliderEvent::Release(_) => v.rotating_watermark = false,
                 _ => {}
             });
-        let window_handle = w.window_handle();
-        let text_focus = focus.clone();
-        let text_subscription = cx.subscribe(&text, move |v, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) && v.text_anchor.is_some() {
-                v.commit_text(cx);
-                let focus = text_focus.clone();
-                cx.defer(move |cx| {
-                    let _ = window_handle.update(cx, |_, w, cx| focus.focus(w, cx));
-                });
-            } else if v.text_anchor.is_some() {
+        let text_subscription = cx.subscribe(&text, |v, _, event: &InputEvent, cx| {
+            if v.text_anchor.is_some() && matches!(event, InputEvent::Change) {
                 cx.notify();
             }
         });
@@ -1131,12 +1123,19 @@ impl EditorView {
         if self.text_index.is_none() {
             // For new text, keep the first line's center at the pointer even
             // if the font size changes while typing.
-            point.y -= (self.width * 6. + 12.) * 1.3 / 2.;
+            point.y -= (self.width * 6. + 12.) * TEXT_LINE_HEIGHT / 2.;
         }
         point
     }
 
     fn shaped_text_width(&self, text: &str, font_size: Pixels) -> Pixels {
+        text.split('\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| self.shaped_line_width(line, font_size))
+            .fold(px(0.), Pixels::max)
+    }
+
+    fn shaped_line_width(&self, text: &str, font_size: Pixels) -> Pixels {
         self.text_system
             .layout_line(
                 text,
@@ -1155,7 +1154,7 @@ impl EditorView {
         let font = width * 6. + 12.;
         size(
             self.shaped_text_width(text, px(font)).max(px(1.)) + px(2.),
-            px(font * 1.3),
+            px(font * TEXT_LINE_HEIGHT * text.split('\n').count() as f32),
         )
     }
 
@@ -2290,6 +2289,13 @@ impl EditorView {
                     .accessibility_label(label)
                     .tooltip(if tool == Tool::Number {
                         format!("{label} [{shortcut}] · 下一个 {}", self.next_number)
+                    } else if tool == Tool::Text {
+                        let submit = if cfg!(target_os = "macos") {
+                            "⌘"
+                        } else {
+                            "Ctrl"
+                        };
+                        format!("{label} [{shortcut}] · 回车换行，{submit}+Enter 完成")
                     } else if tool == Tool::Watermark {
                         format!("{label} [{shortcut}] · 回车居中放置，或点击图片定位")
                     } else {
@@ -3275,7 +3281,8 @@ impl Render for EditorView {
                             .top(px(p.y * self.scale))
                             .font_family(annotation_font_family())
                             .text_size(px(font))
-                            .line_height(px(font * 1.3))
+                            .line_height(px(font * TEXT_LINE_HEIGHT))
+                            .whitespace_nowrap()
                             .text_color(rgba(u32::from_be_bytes(a.color)))
                             .child(a.text.clone())
                     }),
@@ -3286,7 +3293,8 @@ impl Render for EditorView {
                 let measured = self.inline_text_size(value.as_str(), self.width);
                 let p = self.inline_text_position(p, measured);
                 let font_size = px((self.width * 6. + 12.) * self.scale);
-                let line_height = measured.height * self.scale;
+                let line_height = font_size * TEXT_LINE_HEIGHT;
+                let frame_height = measured.height * self.scale;
                 let outline_width = if value.is_empty() {
                     px(16.)
                 } else {
@@ -3302,7 +3310,7 @@ impl Render for EditorView {
                     .left(px(p.x * self.scale))
                     .top(px(p.y * self.scale))
                     .w(viewport_width)
-                    .h(line_height)
+                    .h(frame_height)
                     .bg(transparent_black())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
@@ -3313,25 +3321,35 @@ impl Render for EditorView {
                             .top_0()
                             .left_0()
                             .w(outline_width)
-                            .h(line_height)
+                            .h(frame_height)
                             .border_1()
                             .border_color(rgb(design::IMAGE_FOCUS)),
                     )
-                    .child(Styled::h(
-                        Input::new(&self.text)
+                    .capture_action(cx.listener(
+                        |v, action: &gpui_kit::component::input::Enter, w, cx| {
+                            if action.secondary {
+                                v.commit_text(cx);
+                                v.focus.focus(w, cx);
+                                cx.stop_propagation();
+                            }
+                        },
+                    ))
+                    // Use the unstyled textarea so default form padding never
+                    // shifts the first glyph away from the image anchor.
+                    .child(
+                        div()
                             .id("annotation-text-field")
                             .aria_label("图片文字")
-                            .appearance(false)
-                            .bordered(false)
-                            .p_0()
+                            .size_full()
+                            .flex()
                             .font_family(annotation_font_family())
                             .text_size(font_size)
                             .line_height(line_height)
                             .text_color(rgba(u32::from_be_bytes(
                                 self.text_tool.text_ink(self.color),
-                            ))),
-                        line_height,
-                    ))
+                            )))
+                            .child(gpui_kit::base::Textarea::new(&self.text)),
+                    )
             }))
             .when(self.ocr_scanning, |d| {
                 let h = f32::from(self.view_size.height).max(1.);
@@ -5450,8 +5468,25 @@ mod tests {
         cx.simulate_keystrokes(window, "enter");
         cx.update(|cx| {
             let view = editor.read(cx);
+            assert!(view.text_anchor.is_some());
+            assert!(view.doc.objects.is_empty());
+            assert_eq!(view.text.read(cx).value().as_str(), "hello\n");
+            let first = view.inline_text_size("hello", view.width);
+            let next = view.inline_text_size("hello\n", view.width);
+            assert_eq!(next.width, first.width);
+            assert_eq!(next.height, first.height * 2.);
+        });
+        cx.simulate_input(window, "第二行");
+        cx.simulate_keystrokes(window, "secondary-enter");
+        cx.update(|cx| {
+            let view = editor.read(cx);
             assert!(view.text_anchor.is_none());
-            assert_eq!(view.doc.objects[0].text, "hello");
+            let mark = &view.doc.objects[0];
+            assert_eq!(mark.text, "hello\n第二行");
+            let line = view.inline_text_size("hello", view.width);
+            let other = view.inline_text_size("第二行", view.width);
+            assert_eq!(mark.bounds().height, f32::from(line.height) * 2.);
+            assert!((mark.bounds().width - f32::from(line.width.max(other.width))).abs() < 0.01);
         });
     }
     #[gpui_kit::test]
@@ -5498,7 +5533,7 @@ mod tests {
         let edited = gpui_kit::VisualTestContext::from_window(window, cx)
             .debug_bounds("annotation-text-frame")
             .unwrap();
-        cx.simulate_keystrokes(window, "enter");
+        cx.simulate_keystrokes(window, "secondary-enter");
         cx.update(|cx| {
             let view = editor.read(cx);
             let text = &view.doc.objects[0];
@@ -5528,11 +5563,8 @@ mod tests {
                         assert!(v.text_anchor.is_some());
                         v.text.update(cx, |input, cx| {
                             input.set_value("图片内输入", w, cx);
-                            cx.emit(super::InputEvent::PressEnter {
-                                secondary: false,
-                                shift: false,
-                            });
                         });
+                        v.commit_text(cx);
                     })
                 })
                 .unwrap()
@@ -5553,10 +5585,10 @@ mod tests {
                     editor.update(cx, |v, cx| {
                         v.begin_text(ImagePoint::new(100., 80.), Some(0), w, cx);
                         v.text
-                            .update(cx, |input, cx| input.set_value("改字", w, cx));
+                            .update(cx, |input, cx| input.set_value("改字\n再改一行", w, cx));
                         v.commit_text(cx);
                         assert_eq!(v.doc.objects.len(), 1);
-                        assert_eq!(v.doc.objects[0].text, "改字");
+                        assert_eq!(v.doc.objects[0].text, "改字\n再改一行");
                         v.doc.undo();
                         assert_eq!(v.doc.objects[0].text, "图片内输入");
                     })

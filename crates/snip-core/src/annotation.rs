@@ -810,6 +810,9 @@ fn draw_watermark_tile(image: &mut RgbaImage, tile: RgbaImage, a: &Annotation, r
     }
 }
 
+/// Line spacing shared by the inline editor and the exported image.
+pub const TEXT_LINE_HEIGHT: f32 = 1.3;
+
 fn draw_text(image: &mut RgbaImage, font: &fontdue::Font, a: &Annotation) {
     if a.tool == Tool::Watermark
         && (a.watermark.density != WatermarkDensity::Single || a.watermark.angle != 0)
@@ -839,6 +842,23 @@ fn draw_text(image: &mut RgbaImage, font: &fontdue::Font, a: &Annotation) {
         draw_watermark_tile(image, tile, a, font_px);
         return;
     }
+    if a.tool == Tool::Text {
+        let height = (a.width * 6. + 12.) * TEXT_LINE_HEIGHT;
+        for (row, line) in a.text.split('\n').enumerate() {
+            let y = a.points[0].y + row as f32 * height;
+            if y >= image.height() as f32 {
+                break;
+            }
+            if !line.is_empty() {
+                draw_text_line(image, font, a, line, y);
+            }
+        }
+    } else {
+        draw_text_line(image, font, a, &a.text, a.points[0].y);
+    }
+}
+
+fn draw_text_line(image: &mut RgbaImage, font: &fontdue::Font, a: &Annotation, text: &str, y: f32) {
     use fontdue::layout::{CoordinateSystem, Layout, LayoutSettings, TextStyle};
     let mut layout = Layout::new(CoordinateSystem::PositiveYDown);
     layout.reset(&LayoutSettings {
@@ -847,14 +867,10 @@ fn draw_text(image: &mut RgbaImage, font: &fontdue::Font, a: &Annotation) {
         } else {
             a.points[0].x
         },
-        y: if a.tool == Tool::Number {
-            0.
-        } else {
-            a.points[0].y
-        },
+        y: if a.tool == Tool::Number { 0. } else { y },
         ..Default::default()
     });
-    layout.append(&[font], &TextStyle::new(&a.text, a.width * 6. + 12., 0));
+    layout.append(&[font], &TextStyle::new(text, a.width * 6. + 12., 0));
     let mut offset = Point::new(0., 0.);
     if a.tool == Tool::Number && !layout.glyphs().is_empty() {
         let minx = layout.glyphs().iter().map(|g| g.x).fold(f32::MAX, f32::min);
@@ -943,6 +959,38 @@ mod tests {
         d.redo();
         assert_eq!(d.objects.len(), 1);
     }
+    #[test]
+    fn text_export_preserves_empty_lines_and_alignment() {
+        let bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok());
+        let Some(bytes) = bytes else {
+            // Minimal headless distributions may lack system fonts.
+            return;
+        };
+        let font = fontdue::Font::from_bytes(bytes, Default::default()).unwrap();
+        let mut doc = Document::new(Arc::new(RgbaImage::new(100, 117)));
+        doc.font = Some(Arc::new(font));
+        doc.add(Annotation {
+            tool: Tool::Text,
+            points: vec![Point::new(5., 0.), Point::new(95., 117.)],
+            color: [255, 0, 0, 255],
+            width: 3., // 30 px font, 39 px line height
+            text: "Hi\n\nHi".into(),
+            arrow_style: Default::default(),
+            watermark: Default::default(),
+        });
+        let output = doc.flatten();
+        let row = |y| imageops::crop_imm(&output, 0, y, 100, 39).to_image();
+        assert!(row(0).pixels().any(|p| p[3] != 0));
+        assert!(row(39).pixels().all(|p| p[3] == 0));
+        assert_eq!(row(0), row(78));
+    }
+
     #[test]
     fn pixel_filters_clip_to_image() {
         let mut d = Document::new(Arc::new(RgbaImage::new(20, 20)));

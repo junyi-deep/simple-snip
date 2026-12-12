@@ -13,7 +13,14 @@ use std::{
     time::Duration,
 };
 
-pub const REPOSITORY: &str = "junyi-deep/DeskFacet";
+const CANONICAL_REPOSITORY: &str = "junyi-deep/DeskFacet";
+// The GitHub repository ID stays fixed across a rename. Allow download URLs
+// for the release build's actual repository as well as the new canonical path.
+const LATEST_RELEASE: &str = "https://api.github.com/repositories/1433328729/releases/latest";
+pub const REPOSITORY: &str = match option_env!("GITHUB_REPOSITORY") {
+    Some(name) => name,
+    None => CANONICAL_REPOSITORY,
+};
 const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 #[derive(Clone, Deserialize)]
 pub struct Asset {
@@ -103,9 +110,7 @@ pub fn newer(release: &Release, current: &str) -> Result<bool> {
 pub fn check(config: &UpdateConfig, password: &str, current: &str) -> Result<Option<Release>> {
     let client = client(config, password)?;
     let response = client
-        .get(format!(
-            "https://api.github.com/repos/{REPOSITORY}/releases/latest"
-        ))
+        .get(LATEST_RELEASE)
         .header("Accept", "application/vnd.github+json")
         .send()
         .map_err(|_| anyhow::anyhow!("无法检查更新，请检查网络或代理"))?;
@@ -156,8 +161,9 @@ fn trusted_asset(url: &str) -> bool {
             && u.host_str() == Some("github.com")
             && u.username().is_empty()
             && u.password().is_none()
-            && u.path()
-                .starts_with(&format!("/{REPOSITORY}/releases/download/"))
+            && [REPOSITORY, CANONICAL_REPOSITORY]
+                .iter()
+                .any(|repo| u.path().starts_with(&format!("/{repo}/releases/download/")))
     })
 }
 pub fn download(
@@ -356,6 +362,12 @@ mod tests {
         assert!(trusted_asset(&format!(
             "https://github.com/{REPOSITORY}/releases/download/v0.0.2/app.dmg"
         )));
+        assert!(trusted_asset(
+            "https://github.com/junyi-deep/DeskFacet/releases/download/v0.1.2/app.dmg"
+        ));
+        assert!(!trusted_asset(
+            "https://github.com/other/DeskFacet/releases/download/v0.1.2/app.dmg"
+        ));
         assert!(!trusted_asset("https://example.com/app.dmg"));
         let mut r = release();
         for target in ["win-amd64", "macos-arm64"] {
