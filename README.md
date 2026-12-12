@@ -2,7 +2,7 @@
 
 轻巧的本地截图与贴图工具，让截图、标注和参考资料留在工作现场。支持 Windows 与 macOS。
 
-[产品官网](https://junyi-deep.github.io/simple-snip/) · [下载安装包](https://github.com/junyi-deep/simple-snip/releases/latest)
+[产品官网](https://junyi-deep.github.io/DeskFacet/) · [下载安装包](https://github.com/junyi-deep/DeskFacet/releases/latest)
 
 ## 核心优势
 
@@ -54,6 +54,8 @@ OCR 结果框可编辑和拖拽缩放，默认自动换行、隐藏行号。支�
 ![GIF 录制选区与控制栏](assets/screenshots/gif.jpg)
 
 ## 设置与 macOS 安装
+
+从 v0.1.1 及更早版本升级到使用新仓库地址和应用标识的版本时，请退出旧应用，手动下载安装包。macOS 用户可能需要重新授予录屏和辅助功能权限，并重新确认登录项。
 
 单击系统托盘或 macOS 菜单栏中的 DeskFacet 图标打开偏好设置，右键打开功能菜单。
 

@@ -11,13 +11,13 @@ for folder in ("icons", "screenshots"):
     shutil.copytree(root / "assets" / folder, target / "assets" / folder, dirs_exist_ok=True)
 (target / ".nojekyll").touch()
 (target / "robots.txt").write_text(
-    "User-agent: *\nAllow: /\nSitemap: https://junyi-deep.github.io/simple-snip/sitemap.xml\n",
+    "User-agent: *\nAllow: /\nSitemap: https://junyi-deep.github.io/DeskFacet/sitemap.xml\n",
     encoding="utf-8",
 )
 (target / "sitemap.xml").write_text(
     '<?xml version="1.0" encoding="UTF-8"?>\n'
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-    '<url><loc>https://junyi-deep.github.io/simple-snip/</loc></url></urlset>\n',
+    '<url><loc>https://junyi-deep.github.io/DeskFacet/</loc></url></urlset>\n',
     encoding="utf-8",
 )
 print(f"GitHub Pages artifact ready: {target}")

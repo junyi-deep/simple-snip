@@ -223,7 +223,7 @@ pub(crate) fn init_test_runtime(cx: &mut App) -> async_channel::Receiver<Event> 
     rx
 }
 gpui_kit::actions!(
-    deskfacet,
+    DeskFacet,
     [
         Capture,
         LongCapture,
@@ -1206,7 +1206,7 @@ fn open_editor_with_ocr(image: Arc<image::RgbaImage>, recognize: bool, cx: &mut 
 }
 pub fn save_gif(source: crate::animation::Source, pin: u64, cx: &mut App) {
     let directory = cx.global::<Runtime>().config.save_directory.clone();
-    let picker = cx.prompt_for_new_path(&directory, Some("Snip.gif"));
+    let picker = cx.prompt_for_new_path(&directory, Some("DeskFacet.gif"));
     cx.spawn(async move |cx| {
         let Ok(Ok(Some(mut path))) = picker.await else {
             return;
@@ -1242,7 +1242,7 @@ pub fn save_gif(source: crate::animation::Source, pin: u64, cx: &mut App) {
 pub fn save_image(image: Arc<image::RgbaImage>, cx: &App) {
     let directory = cx.global::<Runtime>().config.save_directory.clone();
     let name = format!(
-        "Snip_{}.{}",
+        "DeskFacet_{}.{}",
         chrono::Local::now().format("%Y%m%d_%H%M%S"),
         cx.global::<Runtime>().config.format
     );

@@ -37,7 +37,7 @@ Windows 使用 OS 剪贴板、窗口样式与消息 / 原生截图；不绕过�
 
 CI 仅配置 windows-2022 AMD64 和 macos-15 ARM64，并在任务中断言真实 CPU 架构。公开仓库已创建；v0.0.1 的 Windows AMD64 / macOS ARM64 原生 CI 编译、Clippy、单元测试、Release 和打包已通过，不能替代真实桌面交互。
 
-0.1.1 桌面实测：当前应用包能抓取全屏并进入原位标注；系统设置的 Simple Snip 录屏开关为 on（只读取，未修改）。通过诊断事件实际显示原生权限消息框，点击后打开正确的「录屏与系统录音」设置页。没有撤销用户权限来模拟真实拒绝；SCK 回退是否触发应以调试日志区分。编号、头宽尾细箭头、选择框 / 滚轮、图片内中文输入与提交已在 macOS 桌面观察。Windows 仍仅平台模块类型检查，未运行 GUI。
+0.1.1 桌面实测：当前应用包能抓取全屏并进入原位标注；系统设置的 DeskFacet 录屏开关为 on（只读取，未修改）。通过诊断事件实际显示原生权限消息框，点击后打开正确的「录屏与系统录音」设置页。没有撤销用户权限来模拟真实拒绝；SCK 回退是否触发应以调试日志区分。编号、头宽尾细箭头、选择框 / 滚轮、图片内中文输入与提交已在 macOS 桌面观察。Windows 仍仅平台模块类型检查，未运行 GUI。
 
 0.0.2 macOS 更换为 Carbon dispatcher 独占热键注册；注册与原生设置可见性探测通过。2026-10-26 解锁后，当前应用重新授权并重启后实际截屏通过；选区八手柄调整、保留标注、工具条右对齐 / 底部内侧避让、默认蓝边与滚轮缩放完成桌面补验。用户随后已确认 F1 和有贴图时菜单栏重开设置正常。主分支贴图选择与局部关闭补验详见 TESTING.md，尚未另发版本。
 
@@ -47,8 +47,8 @@ Windows ZIP 中的程序实际导入 VCRUNTIME140.dll；首次运行前需安装
 
 2026-11-01：自动保存逻辑为共享 GPUI / Rust 实现，macOS 实际窗口验证通过；Windows 实际桌面交互仍需独立验收。macOS 正式分发增加 Developer ID / 公证 / staple / Gatekeeper 自动流程，凭据缺失，因此本次仅未公证测试包，未执行 Apple 公证验收。
 
-[v0.0.14 标签构建](https://github.com/junyi-deep/simple-snip/actions/runs/41320304485) 的 Windows AMD64 / macOS ARM64 原生 runner 均通过全部常规检查、测试和 Release 打包（分别 97 / 93 项测试，分别 3 项 ignored）；公开下载包已核验架构与完整性。Windows 桌面手工验收和正式 Apple 公证仍不计完成。
+[v0.0.14 标签构建](https://github.com/junyi-deep/DeskFacet/actions/runs/41320304485) 的 Windows AMD64 / macOS ARM64 原生 runner 均通过全部常规检查、测试和 Release 打包（分别 97 / 93 项测试，分别 3 项 ignored）；公开下载包已核验架构与完整性。Windows 桌面手工验收和正式 Apple 公证仍不计完成。
 
 2026-11-10：issue #4 的单一截图结果、初始窗口候选和空白未选中逻辑由共享 Rust / GPUI 实现；macOS ARM64 112 项常规测试通过，覆盖合成双屏 / 负坐标 / 混合 DPI。真实双屏、Windows 桌面与热插拔仍待独立验收。
 
-[v0.0.19 标签流水线](https://github.com/junyi-deep/simple-snip/actions/runs/42833821368) Windows AMD64 / macOS ARM64 均通过（118 / 112 项测试，各 3 项 ignored）；公开安装包已下载验证。macOS 原生合成截图的空选区、全选、标注和取消操作通过；真实双屏与 Windows 桌面手工验收仍未计完成。
+[v0.0.19 标签流水线](https://github.com/junyi-deep/DeskFacet/actions/runs/42833821368) Windows AMD64 / macOS ARM64 均通过（118 / 112 项测试，各 3 项 ignored）；公开安装包已下载验证。macOS 原生合成截图的空选区、全选、标注和取消操作通过；真实双屏与 Windows 桌面手工验收仍未计完成。

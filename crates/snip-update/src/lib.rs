@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-pub const REPOSITORY: &str = "junyi-deep/simple-snip";
+pub const REPOSITORY: &str = "junyi-deep/DeskFacet";
 const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 #[derive(Clone, Deserialize)]
 pub struct Asset {

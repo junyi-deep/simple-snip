@@ -320,7 +320,7 @@ impl TaskToolbar {
         let picker = cx.prompt_for_new_path(
             &directory,
             Some(&format!(
-                "Snip_{}.gif",
+                "DeskFacet_{}.gif",
                 chrono::Local::now().format("%Y%m%d_%H%M%S")
             )),
         );
@@ -449,7 +449,7 @@ impl TaskToolbar {
                 return;
             }
             let path = config.save_directory.join(format!(
-                "Snip_{}.gif",
+                "DeskFacet_{}.gif",
                 chrono::Local::now().format("%Y%m%d_%H%M%S_%3f")
             ));
             let directory = config.save_directory;

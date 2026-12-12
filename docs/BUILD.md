@@ -27,7 +27,7 @@ bash packaging/macos/bundle.sh release
 ```sh
 bash packaging/macos/bundle.sh debug
 open -n \
-  --env 'RUST_LOG=deskfacet=debug,snip_platform=debug' \
+  --env 'RUST_LOG=DeskFacet=debug,snip_platform=debug' \
   --env 'RUST_BACKTRACE=1' \
   --stdout /tmp/deskfacet-debug.stdout.log \
   --stderr /tmp/deskfacet-debug.stderr.log \
@@ -35,7 +35,7 @@ open -n \
 tail -f /tmp/deskfacet-debug.{stdout,stderr}.log
 ```
 
-Debug 模式使用 `target/aarch64-apple-darwin/debug/deskfacet`，只封装并签名 `.app`，不生成 ZIP / DMG。权限在系统设置中添加当前 `dist/DeskFacet.app`；不要混用其他预览包、下载包或 `target/debug` 裸程序。完成授权后保持该构建不变，完整退出并重新启动后测试截图。
+Debug 模式使用 `target/aarch64-apple-darwin/debug/DeskFacet`，只封装并签名 `.app`，不生成 ZIP / DMG。权限在系统设置中添加当前 `dist/DeskFacet.app`；不要混用其他预览包、下载包或 `target/debug` 裸程序。完成授权后保持该构建不变，完整退出并重新启动后测试截图。
 
 若开关已开仍被拒绝，检查当前签名：
 
@@ -46,7 +46,7 @@ codesign -d -r- 'dist/DeskFacet.app'
 2026-11-01 本机实际遇到 TCC 日志 `Failed to match existing code requirement`：授权记录要求旧 cdhash，当前包已经是另一 cdhash。重启或只看开关不能证明当前代码已获得授权。确认该原因、并同意撤销本应用已有录屏授权后，可仅重置这一条服务：
 
 ```sh
-tccutil reset ScreenCapture dev.simplesnip.desktop
+tccutil reset ScreenCapture dev.deskfacet.desktop
 ```
 
 随后启动当前包，在「隐私与安全 → 录屏与系统录音」重新添加当前 `.app` 并开启；文件选择框必须选中应用并点击「打开」，最后完成系统要求的退出 / 重开。系统触控 ID / 密码和最终授权由用户完成。不要重置所有应用权限，也不要在每次启动脚本中自动执行 reset。
@@ -71,7 +71,7 @@ python scripts/notices.py --target x86_64-pc-windows-msvc
 
 ## 品牌升级兼容性
 
-DeskFacet 延用原 macOS bundle ID 和 GitHub 仓库地址。旧版更新器需要按原二进制路径验证和提取更新包，macOS 应用包内提供兼容路径，Windows ZIP 将兼容副本放在 `upgrade/` 中。新安装使用 `DeskFacet` 配置目录。已有 Simple Snip 配置目录的安装继续读取其中的偏好和历史记录，更新也按原路径替换已有应用。
+macOS 应用使用 `dev.deskfacet.desktop`，可执行文件为 `DeskFacet.app/Contents/MacOS/DeskFacet`。Windows ZIP 仅包含一个 `DeskFacet.exe`。从 v0.1.1 及更早版本升级时，请退出旧应用，手动下载并安装新版。macOS 可能需要重新授权录屏、辅助功能和登录项。已有的偏好设置和截图历史会继续读取。
 
 ## CI
 
@@ -79,7 +79,7 @@ DeskFacet 延用原 macOS bundle ID 和 GitHub 仓库地址。旧版更新器需
 
 ## GitHub 标签发布
 
-公开仓库：junyi-deep/simple-snip。推送标签、PR 和手动分发会执行检查；普通 main 文档提交不重复构建。修改 Cargo 版本和 macOS Info.plist，执行 `python3 scripts/validate-release.py v0.0.1`（未来替换为新版本），提交并推送同名标签。Workflow 仅在两个原生平台的 fmt / check / Clippy / test / Release / 打包全部成功后创建 Release，生成每个安装包的 SHA256SUMS 并上传。GitHub Actions 只有发布 job 获得 contents:write，普通构建 contents:read。macOS runner 明确断言 ARM64。
+公开仓库：junyi-deep/DeskFacet。推送标签、PR 和手动分发会执行检查；普通 main 文档提交不重复构建。修改 Cargo 版本和 macOS Info.plist，执行 `python3 scripts/validate-release.py v0.0.1`（未来替换为新版本），提交并推送同名标签。Workflow 仅在两个原生平台的 fmt / check / Clippy / test / Release / 打包全部成功后创建 Release，生成每个安装包的 SHA256SUMS 并上传。GitHub Actions 只有发布 job 获得 contents:write，普通构建 contents:read。macOS runner 明确断言 ARM64。
 
 默认包标注 unsigned；配置 `MACOS_SIGNED_RELEASE=true` 及所需 Secrets 后，标签流水线才会生成经过公证验证的 macOS 包。代码签名证书未提供时，不能称公证发行版。机器原始验证日志保留本地且被 .gitignore 排除，仓库公开可复现步骤及结果摘要。
 

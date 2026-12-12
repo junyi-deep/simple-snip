@@ -79,7 +79,7 @@ dialog.addEventListener("click", (event) => {
 });
 dialog.addEventListener("close", () => returnFocus?.focus({ preventScroll: true }));
 
-const repository = "junyi-deep/simple-snip";
+const repository = "junyi-deep/DeskFacet";
 const api = `https://api.github.com/repos/${repository}/releases/latest`;
 const controller = new AbortController();
 const releaseTimeout = setTimeout(() => controller.abort(), 4000);

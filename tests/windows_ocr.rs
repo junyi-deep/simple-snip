@@ -46,7 +46,7 @@ fn bundled_rapidocr_worker_reads_bilingual_text_offline() {
 fn worker(mut input: std::fs::File) -> Result<snip_core::ocr::OcrResult, String> {
     input.rewind().unwrap();
     let mut output = tempfile::tempfile().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_deskfacet"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_DeskFacet"))
         .arg("--ocr-worker")
         .stdin(Stdio::from(input))
         .stdout(Stdio::from(output.try_clone().unwrap()))

@@ -2266,7 +2266,10 @@ impl Render for Settings {
                             )
                             .label("GitHub 发布页")
                             .on_click(|_, _, cx| {
-                                cx.open_url("https://github.com/junyi-deep/simple-snip/releases")
+                                cx.open_url(&format!(
+                                    "https://github.com/{}/releases",
+                                    snip_update::REPOSITORY
+                                ))
                             }),
                     ),
                 );

@@ -108,7 +108,7 @@ fn prepare_install_at(package: &Path, target: PathBuf, result: PathBuf) -> Resul
             package.extension().is_some_and(|e| e == "zip"),
             "升级包必须为 ZIP"
         );
-        let payload = root.join("deskfacet.exe");
+        let payload = root.join("DeskFacet.exe");
         let script = format!(
             r#"& {{ param($Archive,$Output)
 $ErrorActionPreference='Stop'
@@ -116,9 +116,6 @@ Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
 $zip=[IO.Compression.ZipFile]::OpenRead($Archive)
 try {{
  $entries=@($zip.Entries | Where-Object {{ $_.Name -ieq 'DeskFacet.exe' }})
- if ($entries.Count -eq 0) {{
-  $entries=@($zip.Entries | Where-Object {{ $_.Name -ieq 'simple-snip.exe' }})
- }}
  if ($entries.Count -ne 1 -or $entries[0].Length -gt 268435456) {{ throw 'Invalid update executable' }}
  $inputStream=$entries[0].Open()
  $outputStream=[IO.File]::Open($Output,[IO.FileMode]::CreateNew)
@@ -166,16 +163,11 @@ try {{
                         "--verify",
                         "--deep",
                         "--strict",
-                        "-R=identifier \"dev.simplesnip.desktop\"",
+                        "-R=identifier \"dev.deskfacet.desktop\"",
                     ])
                     .arg(&payload),
             )?;
-            let executable = payload.join("Contents/MacOS/deskfacet");
-            let bytes = std::fs::read(if executable.is_file() {
-                executable
-            } else {
-                payload.join("Contents/MacOS/simple-snip")
-            })?;
+            let bytes = std::fs::read(payload.join("Contents/MacOS/DeskFacet"))?;
             ensure!(
                 bytes.starts_with(&[0xcf, 0xfa, 0xed, 0xfe])
                     && bytes.get(4..8) == Some(&[12, 0, 0, 1]),
@@ -310,7 +302,7 @@ mod tests {
                     r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>test</string>
-<key>CFBundleIdentifier</key><string>dev.simplesnip.signature-test</string>
+<key>CFBundleIdentifier</key><string>dev.deskfacet.signature-test</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>{version}</string>
 </dict></plist>"#
@@ -385,7 +377,7 @@ mod tests {
                 "fake-tccutil",
                 r#"#!/bin/sh
 [ "$(cat "$TEST_TARGET")" = new ] || exit 2
-[ "$*" = 'reset ScreenCapture dev.simplesnip.desktop' ] || exit 3
+[ "$*" = 'reset ScreenCapture dev.deskfacet.desktop' ] || exit 3
 printf 'reset\n' >> "$TEST_LOG"
 exit "$TEST_RESET_EXIT"
 "#,
@@ -453,12 +445,12 @@ printf 'open %s %s\n' "$(cat "$1")" "$3" >> "$TEST_LOG"
                 "valid.zip"
             });
             let script = format!(
-                "Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem; $z=[IO.Compression.ZipFile]::Open({},[IO.Compression.ZipArchiveMode]::Create); try {{ [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,{},'app/deskfacet.exe') | Out-Null; {} }} finally {{ $z.Dispose() }}",
+                "Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem; $z=[IO.Compression.ZipFile]::Open({},[IO.Compression.ZipArchiveMode]::Create); try {{ [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,{},'app/DeskFacet.exe') | Out-Null; {} }} finally {{ $z.Dispose() }}",
                 quote_ps(&archive.to_string_lossy()),
                 quote_ps(&source.to_string_lossy()),
                 if duplicate {
                     format!(
-                        "[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,{},'other/deskfacet.exe') | Out-Null",
+                        "[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,{},'other/DeskFacet.exe') | Out-Null",
                         quote_ps(&source.to_string_lossy())
                     )
                 } else {

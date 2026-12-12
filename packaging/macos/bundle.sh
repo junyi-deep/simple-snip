@@ -13,9 +13,10 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
 if [[ "$profile" == release ]]; then cargo build --locked --release --target aarch64-apple-darwin; else cargo build --locked --target aarch64-apple-darwin; fi
 bundle="$output/DeskFacet.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$output/AppIcon.iconset"
-cp "target/aarch64-apple-darwin/$profile/deskfacet" "$bundle/Contents/MacOS/"
-# The pre-rebrand updater reads this path to confirm the incoming architecture.
-ln -sfn deskfacet "$bundle/Contents/MacOS/simple-snip"
+# Rebuild the executable directory so incremental builds drop obsolete aliases
+# and preserve the exact filename on case-insensitive volumes.
+find "$bundle/Contents/MacOS" -maxdepth 1 \( -type l -o -name deskfacet \) -delete
+cp "target/aarch64-apple-darwin/$profile/DeskFacet" "$bundle/Contents/MacOS/DeskFacet"
 cp packaging/macos/Info.plist "$bundle/Contents/Info.plist"
 cp -R packaging/macos/zh-Hans.lproj "$bundle/Contents/Resources/"
 for dimension in 16 32 128 256 512; do

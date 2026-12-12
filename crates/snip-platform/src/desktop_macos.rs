@@ -14,7 +14,7 @@ pub fn configure_login_item(enabled: bool) -> Result<()> {
     ensure!(
         NSBundle::mainBundle()
             .bundleIdentifier()
-            .is_some_and(|id| id.to_string() == "dev.simplesnip.desktop"),
+            .is_some_and(|id| id.to_string() == "dev.deskfacet.desktop"),
         "请将 DeskFacet.app 放入「应用程序」，再设置开机自启动"
     );
     let class = AnyClass::get(c"SMAppService").context("系统登录项服务不可用")?;

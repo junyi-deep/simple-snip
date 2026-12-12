@@ -4,7 +4,7 @@ resolver = "3"
 exclude = ["vendor/gpui-tray"]
 
 [package]
-name = "deskfacet"
+name = "DeskFacet"
 version = "0.1.1"
 edition = "2024"
 rust-version = "1.99"
@@ -56,7 +56,7 @@ embed-resource = "3"
 
 # Optimize application widget builders even in development to avoid enormous
 # unoptimized GPUI composition frames and improve interactive latency.
-[profile.dev.package.deskfacet]
+[profile.dev.package.DeskFacet]
 opt-level = 1
 
 [patch.crates-io]

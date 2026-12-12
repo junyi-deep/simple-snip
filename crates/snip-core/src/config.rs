@@ -213,15 +213,25 @@ impl Default for Config {
 }
 impl Config {
     pub fn path() -> PathBuf {
-        Self::path_in(&dirs::config_dir().expect("user configuration directory"))
+        // Keep every file beside the instance lock, even if a failed migration
+        // could succeed later in this session.
+        static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        PATH.get_or_init(|| {
+            Self::path_in(&dirs::config_dir().expect("user configuration directory"))
+        })
+        .clone()
     }
 
     fn path_in(root: &Path) -> PathBuf {
         let current = root.join("DeskFacet");
         let legacy = root.join("Simple Snip");
-        // Older installations share this directory for preferences, history and
-        // the instance lock. Keep all three together through an in-place update.
-        if !current.is_dir() && legacy.is_dir() {
+        // Move preferences, history and the instance lock together. Keep using
+        // the original directory if it cannot be moved (e.g. an open file).
+        if !current.exists()
+            && legacy.is_dir()
+            && std::fs::rename(&legacy, &current).is_err()
+            && !current.is_dir()
+        {
             return legacy.join("config.toml");
         }
         current.join("config.toml")
@@ -374,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn fresh_and_existing_installations_use_their_own_config_directory() {
+    fn migrate_preferences_and_history_without_overwriting_existing_settings() {
         let root = tempfile::tempdir().unwrap();
         let current = root.path().join("DeskFacet/config.toml");
         let legacy = root.path().join("Simple Snip/config.toml");
@@ -383,10 +393,17 @@ mod tests {
         settings.ime.enabled = false;
         settings.trail.enabled = false;
         settings.save(&legacy).unwrap();
-        assert_eq!(Config::path_in(root.path()), legacy);
-        assert_eq!(Config::load(&Config::path_in(root.path())).0, settings);
-        Config::default().save(&current).unwrap();
+        std::fs::write(legacy.with_file_name("history.toml"), "entries = []").unwrap();
         assert_eq!(Config::path_in(root.path()), current);
+        assert_eq!(Config::load(&current).0, settings);
+        assert_eq!(
+            std::fs::read_to_string(current.with_file_name("history.toml")).unwrap(),
+            "entries = []"
+        );
+        Config::default().save(&legacy).unwrap();
+        assert_eq!(Config::path_in(root.path()), current);
+        assert_eq!(Config::load(&current).0, settings);
+        assert!(legacy.is_file());
     }
     #[test]
     fn trail_sharing_defaults_on_for_old_configs_and_preserves_opt_out() {

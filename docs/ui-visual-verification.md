@@ -18,13 +18,13 @@
 
 ```sh
 cargo build --locked
-./target/debug/simple-snip --docs-demo settings-light
-./target/debug/simple-snip --docs-demo settings-dark 7
-./target/debug/simple-snip --docs-demo capture
-./target/debug/simple-snip --docs-demo annotation
-./target/debug/simple-snip --docs-demo pin
-./target/debug/simple-snip --docs-demo long-controls
-./target/debug/simple-snip --docs-demo gif
+./target/debug/DeskFacet --docs-demo settings-light
+./target/debug/DeskFacet --docs-demo settings-dark 7
+./target/debug/DeskFacet --docs-demo capture
+./target/debug/DeskFacet --docs-demo annotation
+./target/debug/DeskFacet --docs-demo pin
+./target/debug/DeskFacet --docs-demo long-controls
+./target/debug/DeskFacet --docs-demo gif
 ```
 
 按顺序启动和关闭，每次只开一个预览。可将 `settings-dark` 的页码改为 `0`–`10`。预览使用独立程序锁和合成图，不占用 F1/F3，也不保存配置。真实双屏验收时，用正常应用按一次 F1：不移动鼠标时两屏均应变灰；换屏后直接框选，非当前屏仍应变灰；开始框选后跨屏不应创建第二个选区；Esc 应关闭两屏遮罩。重复验证正、负桌面原点和不同 DPI。

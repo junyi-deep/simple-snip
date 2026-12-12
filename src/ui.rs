@@ -183,9 +183,9 @@ impl Palette {
         }
         Rc::new(ThemeConfig {
             name: if mode.is_dark() {
-                "Snip Dark"
+                "DeskFacet Dark"
             } else {
-                "Snip Light"
+                "DeskFacet Light"
             }
             .into(),
             mode,

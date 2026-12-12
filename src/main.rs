@@ -39,7 +39,7 @@ fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "deskfacet=info,snip_platform=info".into()),
+                .unwrap_or_else(|_| "DeskFacet=info,snip_platform=info".into()),
         )
         .init();
     let config_path = snip_core::config::Config::path();

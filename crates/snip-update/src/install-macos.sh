@@ -11,7 +11,7 @@ open_tool=$9
 reset_permission() {
     # tccutil runs in the logged-in user's context; root has a wider scope.
     [ "$(/usr/bin/id -u)" -ne 0 ] || return 1
-    "$reset_tool" reset ScreenCapture dev.simplesnip.desktop &
+    "$reset_tool" reset ScreenCapture dev.deskfacet.desktop &
     reset_pid=$!
     count=0
     while kill -0 "$reset_pid" 2>/dev/null; do

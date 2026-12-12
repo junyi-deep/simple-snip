@@ -8,17 +8,17 @@
 
 ## 2026-11-01：v0.0.14 准备
 
-设置自动保存已落地，移除保存按钮，提供输入校验和写入错误状态；已在 macOS 实际窗口中验证 450ms 写入磁盘、无效 abc 保留旧值，以及关闭窗口提交并恢复原来的 300ms。签名、公证与 CI 配置已补齐，缺失 Apple 证书（本机 0 个有效身份），不能宣称公证通过。维护者明确选择本次先发布未公证测试包。版本更新为 0.0.14；[标签流水线](https://github.com/junyi-deep/simple-snip/actions/runs/41320304485) 全部成功，[v0.0.14](https://github.com/junyi-deep/simple-snip/releases/tag/v0.0.14) 已发布；Windows 97 项、macOS 93 项测试通过，各跳过 3 项原生权限测试。三个公开包与 SHA256SUMS 已下载核验，格式、架构、版本和校验值均正确。正式 Apple 公证仍未执行。
+设置自动保存已落地，移除保存按钮，提供输入校验和写入错误状态；已在 macOS 实际窗口中验证 450ms 写入磁盘、无效 abc 保留旧值，以及关闭窗口提交并恢复原来的 300ms。签名、公证与 CI 配置已补齐，缺失 Apple 证书（本机 0 个有效身份），不能宣称公证通过。维护者明确选择本次先发布未公证测试包。版本更新为 0.0.14；[标签流水线](https://github.com/junyi-deep/DeskFacet/actions/runs/41320304485) 全部成功，[v0.0.14](https://github.com/junyi-deep/DeskFacet/releases/tag/v0.0.14) 已发布；Windows 97 项、macOS 93 项测试通过，各跳过 3 项原生权限测试。三个公开包与 SHA256SUMS 已下载核验，格式、架构、版本和校验值均正确。正式 Apple 公证仍未执行。
 
 ## 当前状态
 
-2026-10-27 v0.0.4 已公开发布：[Release](https://github.com/junyi-deep/simple-snip/releases/tag/v0.0.4)，标签指向 a91da91f502e99a73765f3ea5785649831bb201c。[标签流水线 40528736685](https://github.com/junyi-deep/simple-snip/actions/runs/40528736685) 两个平台和 Release job 全部成功，macOS 49 项、Windows 47 项测试通过。三个公开安装包已下载验证 SHA256、ZIP 完整性、目标架构 / macOS 版本和 DMG 校验；仍为未签名测试包。当前用户配置的拖尾已恢复开启。
+2026-10-27 v0.0.4 已公开发布：[Release](https://github.com/junyi-deep/DeskFacet/releases/tag/v0.0.4)，标签指向 a91da91f502e99a73765f3ea5785649831bb201c。[标签流水线 40528736685](https://github.com/junyi-deep/DeskFacet/actions/runs/40528736685) 两个平台和 Release job 全部成功，macOS 49 项、Windows 47 项测试通过。三个公开安装包已下载验证 SHA256、ZIP 完整性、目标架构 / macOS 版本和 DMG 校验；仍为未签名测试包。当前用户配置的拖尾已恢复开启。
 
 2026-10-27 v0.0.4 准备：截图固定后保留位置和显示尺寸，默认开启彩虹拖尾并保留用户主动关闭的配置。49 项本机测试、Clippy、ARM64 Release 与修复部分的双平台预检 40523548563 通过。真实 800×600 截图固定后原位显示为 400×300 逻辑像素，原生窗口几何与资源回归通过。GIF 开始 / 暂停 / 继续 / 保存 / 系统预览、全屏录制内侧控制栏排除、760×540 最小设置窗口说明均完成本机补验；未宣称帧率达标。既有 v0.0.3 发布资产不变，v0.0.4 标签构建 / 发布结果待实际完成后记录。
 
 后续长截图补验通过：真实前台离线网格页从 1200×900 扩展到 1200×1232，再水平扩展到 1593×1232；上下 / 左右回滚未重复追加，暂停 / 继续、完成编辑、PNG 导出通过。自动滚动遇辅助功能权限不足时正确提示，保留已有内容；成功注入自动滚动仍未验收。
 
-2026-10-27 v0.0.3 已发布：[GitHub Release](https://github.com/junyi-deep/simple-snip/releases/tag/v0.0.3)。标签固定指向 6b4ef06；[标签流水线 40449003057](https://github.com/junyi-deep/simple-snip/actions/runs/40449003057) 的 Windows AMD64、macOS ARM64 和 Release job 均成功。已下载公开的三个安装包，SHA256 同时匹配发布校验文件与 GitHub 资产 digest；ZIP 完整性、Windows AMD64 GUI 可执行文件、macOS ARM64 / 0.0.3 与 DMG 校验均通过。包仍为未签名开发测试包，桌面交互按用户要求后续验证。以下准备阶段记录中的发布阻塞已由此安排解除，待验证项目本身不标记通过。
+2026-10-27 v0.0.3 已发布：[GitHub Release](https://github.com/junyi-deep/DeskFacet/releases/tag/v0.0.3)。标签固定指向 6b4ef06；[标签流水线 40449003057](https://github.com/junyi-deep/DeskFacet/actions/runs/40449003057) 的 Windows AMD64、macOS ARM64 和 Release job 均成功。已下载公开的三个安装包，SHA256 同时匹配发布校验文件与 GitHub 资产 digest；ZIP 完整性、Windows AMD64 GUI 可执行文件、macOS ARM64 / 0.0.3 与 DMG 校验均通过。包仍为未签名开发测试包，桌面交互按用户要求后续验证。以下准备阶段记录中的发布阻塞已由此安排解除，待验证项目本身不标记通过。
 
 2026-10-27 发布安排更新：用户明确要求先发布 v0.0.3，后续补做桌面验证。按此授权创建发布标签并交由现有双平台流水线构建、发布；长截图 / GIF 的实际交互、采集排除、新托盘外观与最小设置窗口目视仍保留为未验收，不再作为本次发布的前置条件。
 
@@ -85,16 +85,16 @@ v0.0.3 预检 CI 40427251004 两个平台全部通过；本机最终 Release、�
 
 首轮 Windows CI 的编译、Clippy、测试和 Release 均成功，许可证生成因 cp1252 编码失败；显式 UTF-8 修复后 v0.0.1 双平台流水线及 Release 成功。v0.0.2 将继续由标签流水线构建，不用本机 macOS 类型检查冒充 Windows 运行。
 
-0.0.2 已成功自动发布，两平台 CI 和 Release 见 https://github.com/junyi-deep/simple-snip/actions/runs/40251248659 。更新下载 v0.0.2 的网络 / SHA256 链路通过，Windows ZIP 的 AMD64 / GUI PE 检查与哈希通过。物理功能键、边框和工具条的最终桌面目视验收仍待解锁，Windows 系统交互也仍待真机。
+0.0.2 已成功自动发布，两平台 CI 和 Release 见 https://github.com/junyi-deep/DeskFacet/actions/runs/40251248659 。更新下载 v0.0.2 的网络 / SHA256 链路通过，Windows ZIP 的 AMD64 / GUI PE 检查与哈希通过。物理功能键、边框和工具条的最终桌面目视验收仍待解锁，Windows 系统交互也仍待真机。
 
 ## 2026-11-10：issue #4 / v0.0.19
 
 修复多显示器各自出现截图窗口和初始整屏候选：采集结果缩为单个 PreparedCapture，只保留 F1 鼠标所在屏幕；重复结果不再创建第二个 Overlay。初始 hover 使用真实鼠标快照和 DisplayMap，窗口识别未命中则保留空选区，空白单击 / 回车 / 方向键不再触发整屏；显式 A 全选和拖动框选保持可用。
 
-本机 macOS ARM64 fmt / check / Clippy 与 112 项常规测试通过（58 应用、44 core、4 platform、6 updater），3 项默认原生权限测试仍 ignored。新增 7 项回归覆盖混合 DPI / 负坐标 / 显示器边缘、重复结果 / 取消重开、窗口初始化命中、空白键鼠操作、手动拖拽与窗口跨屏裁剪。真实双屏 / Windows 桌面验收仍待设备验证。macOS Release 与原生窗口生命周期 SMOKE PASS；原生运行仍观察到 GPUI RefCell 重入告警，已如实记录。[双平台流水线](https://github.com/junyi-deep/simple-snip/actions/runs/42833821368) 和 Release 均已成功；Windows 118 项、macOS 112 项测试通过，各跳过 3 项原生权限测试。[v0.0.19](https://github.com/junyi-deep/simple-snip/releases/tag/v0.0.19) 已发布，公开包的哈希、格式、架构与版本核验通过，issue #4 已关闭。原生合成画面额外验证空选区回车、A 全选、进入标注和取消清理。
+本机 macOS ARM64 fmt / check / Clippy 与 112 项常规测试通过（58 应用、44 core、4 platform、6 updater），3 项默认原生权限测试仍 ignored。新增 7 项回归覆盖混合 DPI / 负坐标 / 显示器边缘、重复结果 / 取消重开、窗口初始化命中、空白键鼠操作、手动拖拽与窗口跨屏裁剪。真实双屏 / Windows 桌面验收仍待设备验证。macOS Release 与原生窗口生命周期 SMOKE PASS；原生运行仍观察到 GPUI RefCell 重入告警，已如实记录。[双平台流水线](https://github.com/junyi-deep/DeskFacet/actions/runs/42833821368) 和 Release 均已成功；Windows 118 项、macOS 112 项测试通过，各跳过 3 项原生权限测试。[v0.0.19](https://github.com/junyi-deep/DeskFacet/releases/tag/v0.0.19) 已发布，公开包的哈希、格式、架构与版本核验通过，issue #4 已关闭。原生合成画面额外验证空选区回车、A 全选、进入标注和取消清理。
 
 ## 2026-11-17：v0.0.20 标注操作与 Windows OCR
 
 Issue #5 的矩形 / 椭圆键位已独立；完稿即选中图形，可拖动控制点调整几何形状或用滚轮修改当前线宽。Windows OCR 改用 WinRT 初始化和独立进程，异常退出、超时、取消由编辑器处理。原始偶发崩溃尚未在 Windows 桌面复现。
 
-[v0.0.20](https://github.com/junyi-deep/simple-snip/releases/tag/v0.0.20) 已发布，源码标签指向 dcf0893。[双平台流水线](https://github.com/junyi-deep/simple-snip/actions/runs/44017583223) 全部通过。Windows 122 项、macOS 114 项测试通过，三个公开下载包均已校验。
+[v0.0.20](https://github.com/junyi-deep/DeskFacet/releases/tag/v0.0.20) 已发布，源码标签指向 dcf0893。[双平台流水线](https://github.com/junyi-deep/DeskFacet/actions/runs/44017583223) 全部通过。Windows 122 项、macOS 114 项测试通过，三个公开下载包均已校验。

@@ -3,8 +3,8 @@
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>DeskFacet</string>
 <key>CFBundleDisplayName</key><string>DeskFacet</string>
-<key>CFBundleIdentifier</key><string>dev.simplesnip.desktop</string>
-<key>CFBundleExecutable</key><string>deskfacet</string>
+<key>CFBundleIdentifier</key><string>dev.deskfacet.desktop</string>
+<key>CFBundleExecutable</key><string>DeskFacet</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleVersion</key><string>0.1.1</string>
 <key>CFBundleShortVersionString</key><string>0.1.1</string>
